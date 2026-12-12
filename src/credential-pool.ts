@@ -64,7 +64,13 @@ export interface SelectOptions {
 
 export interface CredentialPool {
   selectCredential(tenantId: string, opts?: SelectOptions): CredentialPoolEntry | null;
-  recordFailure(credId: string, statusCode: 401 | 429): void;
+  /**
+   * Cool an account after an upstream failure. 429 = rate limit; 401/403 =
+   * account-level auth/credit failure (OAuth org-disabled, subscription not
+   * renewed / no credit, insufficient permissions). Both put the account in a
+   * short cooldown so selectCredential skips it and the caller fails over.
+   */
+  recordFailure(credId: string, statusCode: 401 | 403 | 429): void;
   recordSuccess(credId: string): void;
   recordUsage(credId: string, opts?: { elite?: boolean }): void;
   resolveToken(cred: CredentialPoolEntry): string | undefined;
@@ -157,12 +163,15 @@ export function createCredentialPool(
       return pick(tenantId, elite, false);
     },
 
-    recordFailure(credId: string, statusCode: 401 | 429): void {
+    recordFailure(credId: string, statusCode: 401 | 403 | 429): void {
       const state = states.get(credId);
       if (!state) return;
       const now = Date.now();
-      if (statusCode === 401) state.last_401_at = now;
-      else state.last_429_at = now;
+      // 401 and 403 are both account-level auth/credit failures: cool the
+      // account on the same axis so a dead account (org-disabled / no credit /
+      // bad permissions) is skipped, not just an expired 401 token.
+      if (statusCode === 429) state.last_429_at = now;
+      else state.last_401_at = now;
     },
 
     recordSuccess(credId: string): void {

@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased (security)
+
+### Security
+
+- **GET /v1/config no longer returns provider API keys.** The proxy used to send
+  `~/.relayplane/config.json` verbatim, keys included, with no auth and
+  `Access-Control-Allow-Origin: *`, so a script on any web page could read the key from
+  `http://127.0.0.1:4100/v1/config`. The route now returns a copy with every
+  credential-shaped field and credential-looking value removed, and needs the admin token.
+- **Admin routes need a local admin token.** Config, control (`/control/*`), telemetry,
+  runs, sessions, traces, memory, agent, credential-pool, token-pool, mesh, policy and
+  stats routes now answer 401 without it. The proxy creates the token on first start at
+  `~/.relayplane/admin-token` (mode 0600) or takes `RELAYPLANE_ADMIN_TOKEN`. The
+  `relayplane` CLI sends it automatically (`X-RelayPlane-Admin-Token`), and the dashboard
+  gets it as an HttpOnly, SameSite=Strict cookie when you open it on localhost. Scripts
+  that call admin routes directly must send the header.
+- **No more wildcard CORS.** Admin and dashboard routes reflect only the dashboard's own
+  origin (`http://localhost:<port>`). Model routes also accept local dev apps on a loopback
+  origin. Any other web origin, and the opaque `null` origin, gets 403 on every route, so a
+  page cannot trip the kill switch, change config or spend through the proxy. Add exact
+  origins with `RELAYPLANE_CORS_ORIGINS` (comma-separated).
+- **Forwarded requests are refused unless you opt in.** The proxy already binds 127.0.0.1,
+  but a forwarder such as `tailscale serve` or a reverse proxy delivers other machines'
+  requests through a loopback socket. Requests with a non-loopback Host or forwarding
+  headers (`X-Forwarded-For`, `Forwarded`, `Tailscale-User-*`) now get 403 on model and
+  dashboard routes unless the proxy runs with `--allow-remote` (or
+  `RELAYPLANE_ALLOW_REMOTE=1`, or binds a non-loopback `--host`). Admin routes still need
+  the token. The dashboard is served only on a loopback Host or one listed in
+  `RELAYPLANE_ALLOWED_HOSTS`, which blocks DNS rebinding.
+- The library `ProxyServer` and `SSEWriter` no longer send `Access-Control-Allow-Origin: *`.
+
 ## v1.9.70 (2026-10-01)
 
 ### Fixed

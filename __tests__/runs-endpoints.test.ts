@@ -10,6 +10,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
   makeHome,
   spawnProxy,
+  TEST_ADMIN_TOKEN,
   startMockAnthropicUpstream,
   request,
   messagesBody,
@@ -62,7 +63,8 @@ function externalIpv4(): string | null {
 /** The shared `request` helper always dials 127.0.0.1; the guard needs another source address. */
 function requestFrom(hostname: string, port: number, path: string): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ hostname, port, path, method: 'GET', timeout: 5000 }, (res) => {
+    // Carries the admin token so the socket-address guard is what decides.
+    const req = http.request({ hostname, port, path, method: 'GET', timeout: 5000, headers: { 'X-RelayPlane-Admin-Token': TEST_ADMIN_TOKEN } }, (res) => {
       let text = '';
       res.on('data', (c) => (text += c));
       res.on('end', () => resolve({ status: res.statusCode ?? 0, text }));

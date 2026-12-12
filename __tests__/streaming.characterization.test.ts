@@ -170,7 +170,6 @@ describe('SSEWriter characterization', () => {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': '*',
     });
     expect(writer.isOpen()).toBe(true);
     expect(res.writes).toEqual([]);

@@ -230,12 +230,25 @@ describe('ProxyServer', () => {
   });
 
   describe('CORS', () => {
-    it('should handle OPTIONS preflight', async () => {
-      const res = await request(port, 'OPTIONS', '/v1/chat/completions');
+    it('should handle OPTIONS preflight from its own origin, reflecting it (never *)', async () => {
+      const res = await request(port, 'OPTIONS', '/v1/chat/completions', undefined, { Origin: `http://localhost:${port}` });
 
       expect(res.status).toBe(204);
-      expect(res.headers['access-control-allow-origin']).toBe('*');
+      expect(res.headers['access-control-allow-origin']).toBe(`http://localhost:${port}`);
       expect(res.headers['access-control-allow-methods']).toContain('POST');
+    });
+
+    it('should refuse a foreign web origin with 403 and no CORS header', async () => {
+      const res = await request(port, 'OPTIONS', '/v1/chat/completions', undefined, { Origin: 'https://evil.example' });
+
+      expect(res.status).toBe(403);
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    });
+
+    it('should send no CORS header to a non-browser client', async () => {
+      const res = await request(port, 'GET', '/health');
+
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
     });
   });
 

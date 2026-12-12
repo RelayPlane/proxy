@@ -90,6 +90,7 @@ const estimateRateMap = new Map<string, EstimateRateLimitEntry>();
 setInterval(() => purgeExpiredRateLimitEntries(estimateRateMap, Date.now()), 5 * 60 * 1000);
 
 import { captureAtom, countAtomsForSession, getOsmosisDb, getRelayplaneDir } from './osmosis-store.js';
+import { evaluateRequest, loadOrCreateAdminToken, adminCookieHeader, parseListEnv, redactConfigForClient } from './admin-guard.js';
 import { writeEpisode } from './episode-writer.js';
 import { getSessionId, upsertSession, getSessions, getActiveSessions } from './session-tracker.js';
 import { TraceWriter, sha256Hex, defaultTracesConfig } from './trace-writer.js';
@@ -1012,6 +1013,27 @@ export function cooldownKey(provider: string, authHeader?: string): string {
   return `${provider}:${hash}`;
 }
 
+/**
+ * Detect an account-level auth/credit failure from an upstream Anthropic
+ * response. These mean THIS account is down for a sustained period (OAuth
+ * org-disabled, subscription not renewed / no credit, or insufficient
+ * permissions) rather than a transient or request-shaped problem, so the
+ * right response is to quarantine the account and fail over to a healthy one
+ * (2026-11-02: a non-renewed account kept being selected and every request
+ * failed, instead of self-healing to the live account).
+ *
+ * On OAuth (sk-ant-oat) accounts these arrive as 401/403. The optional body
+ * text catches the credit-balance / permission variants that can surface as
+ * 400 on API-key accounts.
+ */
+export function isAnthropicAccountAuthFailure(status: number, bodyText?: string): boolean {
+  if (status === 401 || status === 403) return true;
+  if (!bodyText) return false;
+  return /oauth_not_allowed_for_organization|credit[_\s]*balance|insufficient[_\s]*(credit|quota|permission)|more_permissions_required/i.test(
+    bodyText,
+  );
+}
+
 export class CooldownManager {
   private health: Map<string, ProviderHealth> = new Map();
   private config: CooldownConfig;
@@ -1077,6 +1099,13 @@ export class CooldownManager {
 export interface ProxyConfig {
   port?: number;
   host?: string;
+  /**
+   * Serve model routes to requests that arrive from other machines: through a
+   * forwarder (tailscale serve, a reverse proxy) or under a non-loopback Host.
+   * Off by default; binding a non-loopback --host also turns it on. Admin
+   * routes always need the admin token either way.
+   */
+  allowRemote?: boolean;
   dbPath?: string;
   verbose?: boolean;
   /** 
@@ -5035,6 +5064,14 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
   const verbose = config.verbose ?? false;
   const anthropicAuthMode = config.anthropicAuth ?? 'auto';
 
+  // Browser/admin guard (admin-guard.ts): no wildcard CORS, admin token on
+  // config/control routes, remote access only on explicit opt-in.
+  const adminToken = loadOrCreateAdminToken(getRelayplaneDir());
+  const corsExtraOrigins = parseListEnv(process.env['RELAYPLANE_CORS_ORIGINS']);
+  const allowedHosts = parseListEnv(process.env['RELAYPLANE_ALLOWED_HOSTS']);
+  const boundToLoopback = host === 'localhost' || host === '::1' || /^127\./.test(host);
+  const allowRemote = config.allowRemote === true || process.env['RELAYPLANE_ALLOW_REMOTE'] === '1' || !boundToLoopback;
+
   const log = (msg: string) => {
     if (verbose) console.log(`[relayplane] ${msg}`);
   };
@@ -5612,26 +5649,50 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
   };
 
   const server = http.createServer((req, res) => runCtx.run(newRunRequestContext(req), releasingBudgetHolds(async () => {
-    // CORS headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      `Content-Type, Authorization, x-api-key, anthropic-beta, anthropic-version, X-RelayPlane-Bypass, X-RelayPlane-Model, ${RUN_REQUEST_HEADERS.join(', ')}`
-    );
-    res.setHeader(
-      'Access-Control-Expose-Headers',
-      `x-relayplane-routed-model, x-relayplane-requested-model, x-relayplane-complexity, x-relayplane-provider, x-relayplane-routing-mode, ${RUN_RESPONSE_HEADERS.join(', ')}`
-    );
+    const url = req.url ?? '';
+    const pathname = url.split('?')[0] ?? '';
+
+    // Browser/admin guard: decide before any route runs. CORS is only ever
+    // reflected for an allowed origin (the dashboard's own), never '*'.
+    const addr = server.address();
+    const listenPort = addr && typeof addr === 'object' ? addr.port : port;
+    const guard = evaluateRequest({
+      method: req.method ?? 'GET',
+      pathname,
+      headers: req.headers,
+      port: listenPort,
+      adminToken,
+      extraOrigins: corsExtraOrigins,
+      allowedHosts,
+      allowRemote,
+    });
+    res.setHeader('Vary', 'Origin');
+    if (guard.corsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', guard.corsOrigin);
+      res.setHeader('Access-Control-Allow-Methods', 'POST, GET, PATCH, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        `Content-Type, Authorization, x-api-key, anthropic-beta, anthropic-version, X-RelayPlane-Bypass, X-RelayPlane-Model, X-RelayPlane-Admin-Token, ${RUN_REQUEST_HEADERS.join(', ')}`
+      );
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        `x-relayplane-routed-model, x-relayplane-requested-model, x-relayplane-complexity, x-relayplane-provider, x-relayplane-routing-mode, ${RUN_RESPONSE_HEADERS.join(', ')}`
+      );
+    }
+    if (!guard.allow) {
+      res.writeHead(guard.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: guard.error }));
+      return;
+    }
+    if (guard.issueCookie) {
+      res.setHeader('Set-Cookie', adminCookieHeader(listenPort, adminToken));
+    }
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
       return;
     }
-
-    const url = req.url ?? '';
-    const pathname = url.split('?')[0] ?? '';
 
     // === Stats collector endpoint ===
     if (req.method === 'GET' && pathname === '/status') {
@@ -6891,9 +6952,11 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
 
     if (req.method === 'GET' && pathname === '/v1/config') {
       try {
+        // Never hand out credentials: the file holds provider API keys.
         const raw = await fs.promises.readFile(getProxyConfigPath(), 'utf8');
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(raw);
+        const safe = redactConfigForClient(JSON.parse(raw) as unknown);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(safe));
       } catch {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({}));
@@ -8351,32 +8414,47 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
             isRerouted
           );
 
-          // Credential pool: on 429/401, cool the failed account and fail over to
-          // the next available one (this is the both-account stale-token guard -
-          // a dead second-account token 401s and we move on without a hard fail).
+          // Credential pool: on a rate-limit (429) OR an account-level auth/credit
+          // failure (401/403: OAuth org-disabled, subscription not renewed / no
+          // credit, insufficient permissions), cool the failed account and fail
+          // over to the next healthy one. Loops over accounts so a dead account
+          // (2026-11-02: a non-renewed account 403'd every request and was never
+          // failed over, because only 429/401 were handled) self-heals to the
+          // live account; only the provider as a whole fails when every account
+          // is cooled.
           if (
-            (providerResponse.status === 429 || providerResponse.status === 401) &&
-            _credentialPool && _credentialPoolTenant && _credSelectedId
+            _credentialPool && _credentialPoolTenant && _credSelectedId &&
+            (providerResponse.status === 429 || isAnthropicAccountAuthFailure(providerResponse.status))
           ) {
-            _credentialPool.recordFailure(_credSelectedId, providerResponse.status === 429 ? 429 : 401);
             const _elite = isEliteModelName(finalModel);
-            const _next = _credentialPool.selectCredential(_credentialPoolTenant, { elite: _elite });
-            if (_next && _next.id !== _credSelectedId) {
-              const _nextToken = _credentialPool.resolveToken(_next);
-              if (_nextToken) {
-                log(`[CredentialPool] ${providerResponse.status} on "${_credSelectedId}" - failing over to "${_next.id}"`);
-                _poolSelectedToken = _nextToken;
-                _credSelectedId = _next.id;
-                _credentialPool.recordUsage(_next.id, { elite: _elite });
-                const _retryCtx: RequestContext = { ...ctx, authHeader: undefined, apiKeyHeader: undefined };
-                providerResponse = await forwardNativeAnthropicRequest(
-                  _nativeReqBody,
-                  _retryCtx,
-                  _nextToken,
-                  _nextToken.startsWith('sk-ant-oat'),
-                  isRerouted,
-                );
+            let _credAttempts = 0;
+            const _maxCredAttempts = _credentialPool.entries().length;
+            while (
+              _credSelectedId &&
+              (providerResponse.status === 429 || isAnthropicAccountAuthFailure(providerResponse.status)) &&
+              _credAttempts < _maxCredAttempts
+            ) {
+              _credAttempts++;
+              _credentialPool.recordFailure(_credSelectedId, providerResponse.status === 429 ? 429 : 403);
+              const _next = _credentialPool.selectCredential(_credentialPoolTenant, { elite: _elite });
+              if (!_next || _next.id === _credSelectedId) {
+                log(`[CredentialPool] ${providerResponse.status} on "${_credSelectedId}" - no healthy account to fail over to`);
+                break;
               }
+              const _nextToken = _credentialPool.resolveToken(_next);
+              if (!_nextToken) break;
+              log(`[CredentialPool] ${providerResponse.status} on "${_credSelectedId}" - failing over to "${_next.id}"`);
+              _poolSelectedToken = _nextToken;
+              _credSelectedId = _next.id;
+              _credentialPool.recordUsage(_next.id, { elite: _elite });
+              const _retryCtx: RequestContext = { ...ctx, authHeader: undefined, apiKeyHeader: undefined };
+              providerResponse = await forwardNativeAnthropicRequest(
+                _nativeReqBody,
+                _retryCtx,
+                _nextToken,
+                _nextToken.startsWith('sk-ant-oat'),
+                isRerouted,
+              );
             }
           } else if (providerResponse.status === 429 && _poolSelectedToken) {
             // Token pool: on 429, record and retry with next available token
@@ -8399,6 +8477,39 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
                 isRerouted
               );
             }
+          } else if (_poolSelectedToken && isAnthropicAccountAuthFailure(providerResponse.status)) {
+            // Token pool: an account-level auth/credit failure (OAuth
+            // org-disabled, subscription not renewed / no credit, insufficient
+            // permissions) means THIS account is down. Quarantine it and fail
+            // over to the next healthy account, looping until one succeeds or
+            // every account is unhealthy. selectToken() skips quarantined
+            // accounts, so each hop lands on the best remaining healthy one.
+            // The provider as a whole only fails when no account is left.
+            let _authAttempts = 0;
+            const _maxAuthAttempts = getTokenPool().size();
+            while (
+              _poolSelectedToken &&
+              isAnthropicAccountAuthFailure(providerResponse.status) &&
+              _authAttempts < _maxAuthAttempts
+            ) {
+              _authAttempts++;
+              getTokenPool().markUnhealthy(_poolSelectedToken);
+              const _nextPoolToken = getTokenPool().selectToken();
+              if (!_nextPoolToken || _nextPoolToken.apiKey === _poolSelectedToken) {
+                log(`[TokenPool] auth/credit failure (${providerResponse.status}) on …${_poolSelectedToken.slice(-8)} - no healthy account remaining`);
+                break;
+              }
+              log(`[TokenPool] auth/credit failure (${providerResponse.status}) on …${_poolSelectedToken.slice(-8)} - failing over to "${_nextPoolToken.label}"`);
+              _poolSelectedToken = _nextPoolToken.apiKey;
+              const _retryCtx: RequestContext = { ...ctx, authHeader: undefined, apiKeyHeader: undefined };
+              providerResponse = await forwardNativeAnthropicRequest(
+                _nativeReqBody,
+                _retryCtx,
+                _nextPoolToken.apiKey,
+                _nextPoolToken.isOat,
+                isRerouted
+              );
+            }
           }
 
           // Pool success: record the win (credential pool) and learn rate limits
@@ -8408,6 +8519,8 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
               _credentialPool.recordSuccess(_credSelectedId);
             }
             if (_poolSelectedToken) {
+              // Clear any auth-failure quarantine: this account is healthy again.
+              getTokenPool().recordSuccess(_poolSelectedToken);
               const _upstreamHeaders: Record<string, string | undefined> = {};
               providerResponse.headers.forEach((v, k) => { _upstreamHeaders[k] = v; });
               getTokenPool().recordResponseHeaders(_poolSelectedToken, _upstreamHeaders);

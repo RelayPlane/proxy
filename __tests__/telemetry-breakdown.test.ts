@@ -7,10 +7,13 @@ import * as net from 'node:net';
 // The endpoint lives in standalone-proxy.ts but is not yet implemented.
 
 const BASE_PORT = 14288;
+// Admin routes need the local admin token; the spawned proxy is pinned to this one.
+const ADMIN_TOKEN = 'telemetry-breakdown-test-token-0123';
+const ADMIN_HEADERS = { 'x-relayplane-admin-token': ADMIN_TOKEN };
 
 function getJson(url: string): Promise<any> {
   return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
+    http.get(url, { headers: ADMIN_HEADERS }, (res) => {
       let d = '';
       res.on('data', (c) => (d += c));
       res.on('end', () => {
@@ -30,7 +33,7 @@ function postJson(url: string, body: object): Promise<any> {
       port: Number(opts.port),
       path: opts.pathname,
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) },
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data), ...ADMIN_HEADERS },
     }, (res) => {
       let d = '';
       res.on('data', (c) => (d += c));
@@ -98,6 +101,7 @@ function makeEntry(overrides: Partial<{
 import { spawn, ChildProcess } from 'node:child_process';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 
 const PROXY_DIST = path.resolve(__dirname, '../dist/cli.js');
 
@@ -112,7 +116,8 @@ beforeAll(async () => {
   }
   await new Promise<void>((resolve) => {
     childProc = spawn('node', [PROXY_DIST, 'start'], {
-      env: { ...process.env, RELAYPLANE_PORT: String(BASE_PORT), NO_BROWSER: '1' },
+      // Isolated HOME so the test never reads or writes the developer's real ~/.relayplane.
+      env: { ...process.env, HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'rp-breakdown-home-')), RELAYPLANE_ADMIN_TOKEN: ADMIN_TOKEN, RELAYPLANE_PORT: String(BASE_PORT), NO_BROWSER: '1' },
       stdio: 'pipe',
     });
     // Wait up to 4s for the port to open

@@ -93,6 +93,7 @@ import {
   type RunSummaryRun,
   type RunSummaryAgent,
 } from './run-wrapper.js';
+import { adminAuthHeaders, adminAuthHeadersFor } from './admin-guard.js';
 
 // __dirname is available natively in CJS
 
@@ -597,6 +598,7 @@ Commands:
 Options:
   --port <number>    Port to listen on (default: 4100)
   --host <string>    Host to bind to (default: 127.0.0.1)
+  --allow-remote     Serve model calls forwarded from other machines (tailscale serve, reverse proxies)
   --offline          Disable all network calls except LLM endpoints
   --audit            Show telemetry payloads before sending
   -v, --verbose      Enable verbose logging
@@ -1096,7 +1098,7 @@ async function handleMeshCommand(args: string[]): Promise<void> {
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 2000);
-      const res = await fetch('http://127.0.0.1:4100/v1/mesh/stats', { signal: controller.signal });
+      const res = await fetch('http://127.0.0.1:4100/v1/mesh/stats', { signal: controller.signal, headers: adminAuthHeaders() });
       clearTimeout(timeout);
       if (res.ok) {
         const data = await res.json() as { enabled: boolean; atoms_local: number; atoms_synced: number; last_sync: string | null; endpoint: string };
@@ -1142,7 +1144,7 @@ async function handleMeshCommand(args: string[]): Promise<void> {
 
   if (sub === 'sync') {
     try {
-      const res = await fetch('http://127.0.0.1:4100/v1/mesh/sync', { method: 'POST' });
+      const res = await fetch('http://127.0.0.1:4100/v1/mesh/sync', { method: 'POST', headers: adminAuthHeaders() });
       if (res.ok) {
         const data = await res.json() as { sync: { pushed?: number; pulled?: number; errors?: string[] } };
         if (data.sync.errors && data.sync.errors.length > 0) {
@@ -1597,7 +1599,7 @@ async function handleWatchCommand(subArgs: string[]): Promise<void> {
 
   const pollOnce = async (): Promise<void> => {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: adminAuthHeadersFor(url) });
       if (!res.ok) {
         process.stdout.write(`\x1b[2J\x1b[HProxy returned ${res.status}. Retrying...\n`);
         return;
@@ -1806,6 +1808,7 @@ async function main(): Promise<void> {
   let verbose = false;
   let audit = false;
   let offline = false;
+  let allowRemote = false;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -1826,6 +1829,8 @@ async function main(): Promise<void> {
       audit = true;
     } else if (arg === '--offline') {
       offline = true;
+    } else if (arg === '--allow-remote') {
+      allowRemote = true;
     }
   }
 
@@ -1927,7 +1932,7 @@ async function main(): Promise<void> {
   console.log('');
 
   try {
-    await startProxy({ port, host, verbose });
+    await startProxy({ port, host, verbose, allowRemote });
     
     const hasOpenAIStyleKey = hasOpenAIKey || hasOpenRouterKey || hasGeminiKey || hasXAIKey || hasDeepSeekKey || hasGroqKey;
     console.log(hasOpenAIStyleKey ? '  Ready. Point your agent at the proxy:' : '  Ready. Point Claude Code at the proxy:');
@@ -2304,7 +2309,7 @@ async function fetchProxyJson<T>(path: string, init?: { method?: string; body?: 
     const timeout = setTimeout(() => controller.abort(), 2000);
     const res = await fetch(`http://127.0.0.1:${proxyControlPort()}${path}`, {
       method: init?.method ?? 'GET',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...adminAuthHeaders() },
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       signal: controller.signal,
     });
@@ -2553,7 +2558,7 @@ async function handleKillsCommand(args: string[]): Promise<void> {
     const timeout = setTimeout(() => controller.abort(), 2000);
     const qs = new URLSearchParams({ limit: '100' });
     if (sinceIso) qs.set('since', sinceIso);
-    const res = await fetch(`http://127.0.0.1:${port}/control/kills?${qs}`, { signal: controller.signal });
+    const res = await fetch(`http://127.0.0.1:${port}/control/kills?${qs}`, { signal: controller.signal, headers: adminAuthHeaders() });
     clearTimeout(timeout);
     if (res.ok) {
       const data = await res.json() as { events: KillEvent[] };
@@ -3445,7 +3450,7 @@ async function proxyJsonAt<T>(baseUrl: string, path: string, init?: ProxyFetchIn
     const timeout = setTimeout(() => controller.abort(), init?.timeoutMs ?? 5000);
     const res = await fetch(`${baseUrl}${path}`, {
       method: init?.method ?? 'GET',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...adminAuthHeadersFor(baseUrl) },
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       signal: controller.signal,
     });
@@ -3463,7 +3468,7 @@ async function proxyTextAt(baseUrl: string, path: string, init?: ProxyFetchInit)
     const timeout = setTimeout(() => controller.abort(), init?.timeoutMs ?? 15000);
     const res = await fetch(`${baseUrl}${path}`, {
       method: init?.method ?? 'GET',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...adminAuthHeadersFor(baseUrl) },
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       signal: controller.signal,
     });

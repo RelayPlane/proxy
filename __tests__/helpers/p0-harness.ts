@@ -351,13 +351,21 @@ export function makeHome(config?: Record<string, unknown>): { home: string; conf
   return { home, configPath };
 }
 
+/**
+ * Admin token every spawned proxy is pinned to (RELAYPLANE_ADMIN_TOKEN), and
+ * that request() sends by default, so admin-route tests act as the local CLI.
+ * Pass `X-RelayPlane-Admin-Token: ''` to send no token.
+ */
+export const TEST_ADMIN_TOKEN = 'test-admin-token-0123456789abcdef';
+
 /** Scrubbed env: no provider keys leak in from the developer's shell. */
 export function cleanEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, CI: '1' };
   for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENROUTER_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEY', 'XAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROQ_API_KEY', 'RELAYPLANE_CONFIG_PATH', 'RELAYPLANE_HOME_OVERRIDE', 'RELAYPLANE_DAILY_CAP_USD', 'RELAYPLANE_PORT', 'RELAYPLANE_PROXY_PORT']) {
     delete env[k];
   }
-  return { ...env, ...extra };
+  // Spawned proxies and CLIs share the pinned admin token (see TEST_ADMIN_TOKEN).
+  return { ...env, RELAYPLANE_ADMIN_TOKEN: TEST_ADMIN_TOKEN, ...extra };
 }
 
 export async function spawnProxy(opts: {
@@ -423,6 +431,12 @@ export async function spawnProxy(opts: {
   };
 }
 
+function dropEmptyHeaders(h: Record<string, string | number>): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(h)) if (v !== '') out[k] = v;
+  return out;
+}
+
 export async function request(
   port: number,
   path: string,
@@ -437,7 +451,12 @@ export async function request(
         port,
         path,
         method,
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...(init.headers ?? {}) },
+        headers: dropEmptyHeaders({
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          'X-RelayPlane-Admin-Token': TEST_ADMIN_TOKEN,
+          ...(init.headers ?? {}),
+        }),
       },
       (res) => {
         let text = '';

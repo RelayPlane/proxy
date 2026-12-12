@@ -56,6 +56,7 @@ import {
   type LearningEngineConfig,
 } from '@relayplane/learning-engine';
 import { RelayPlaneMiddleware } from './middleware.js';
+import { isAllowedOrigin, parseListEnv } from './admin-guard.js';
 import { type RelayPlaneConfig, type MeshConfig, resolveConfig, resolveMeshConfig } from './relay-config.js';
 import { initMesh, type MeshHandle } from './mesh.js';
 
@@ -404,10 +405,21 @@ export class ProxyServer {
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
 
-    // CORS headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-RelayPlane-Workspace, X-RelayPlane-Agent, X-RelayPlane-Session, X-RelayPlane-Automated');
+    // CORS: never '*'. Only this server's own loopback origin (plus
+    // RELAYPLANE_CORS_ORIGINS) is reflected; other web origins get 403 so a
+    // page the user visits cannot drive the proxy or read its policies.
+    const origin = req.headers.origin;
+    res.setHeader('Vary', 'Origin');
+    if (origin !== undefined) {
+      if (!isAllowedOrigin(origin, this.config.port, parseListEnv(process.env['RELAYPLANE_CORS_ORIGINS']))) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `Origin ${origin} is not allowed` }));
+        return;
+      }
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-RelayPlane-Workspace, X-RelayPlane-Agent, X-RelayPlane-Session, X-RelayPlane-Automated');
+    }
 
     // Handle preflight
     if (req.method === 'OPTIONS') {

@@ -181,12 +181,30 @@ export class TokenPool {
   }
 
   /**
-   * Record a successful response, resets the consecutive auth failure counter.
+   * Immediately quarantine a credential after a HARD account-level failure
+   * (401/403: OAuth org-disabled, subscription not renewed / no credit, or
+   * insufficient permissions). Unlike recordAuthFailure (which quarantines
+   * only after AUTH_FAILURE_THRESHOLD consecutive 401s), this quarantines on
+   * the first hit, because these errors mean the account itself is down for a
+   * sustained period rather than a transient blip. selectToken() then skips it
+   * and the caller fails over to the next healthy account.
+   */
+  markUnhealthy(apiKey: string, now: number = Date.now()): void {
+    const state = this.tokens.get(apiKey);
+    if (!state) return;
+    state.consecutiveAuthFailures += 1;
+    state.quarantinedUntil = now + QUARANTINE_DURATION_MS;
+  }
+
+  /**
+   * Record a successful response, resets the consecutive auth failure counter
+   * and clears any quarantine (the account has recovered, e.g. credit renewed).
    */
   recordSuccess(apiKey: string): void {
     const state = this.tokens.get(apiKey);
     if (!state) return;
     state.consecutiveAuthFailures = 0;
+    state.quarantinedUntil = 0;
   }
 
   /**
