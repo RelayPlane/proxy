@@ -23,7 +23,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getDeviceId, isTelemetryEnabled, getConfigDir } from './config.js';
-import { anthropicPricingRows, openaiPricingRows, type ModelPrice } from './model-pricing.js';
+import { anthropicPricingRows, lookupCatalogPrice, openaiPricingRows, type ModelPrice } from './model-pricing.js';
 
 /**
  * Telemetry event schema (matches PITCH-v2.md)
@@ -127,7 +127,7 @@ export function inferTaskType(
 }
 
 /**
- * Estimate cost based on model and token counts (USD per 1M tokens).
+ * Fallback prices and per-model overrides (USD per 1M tokens).
  *
  * Anthropic and current OpenAI rows come from ./model-pricing.ts, the
  * single verified source of truth. Do not hand-edit a Claude or GPT-5
@@ -159,16 +159,31 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   'default': { input: 1.0, output: 3.0 },
 };
 
+// Preserve overrides made by callers through the exported, mutable table.
+const originalPricing = structuredClone(MODEL_PRICING);
+
 export function estimateCost(model: string, inputTokens: number, outputTokens: number, cacheCreationTokens?: number, cacheReadTokens?: number): number {
-  const pricing = MODEL_PRICING[model] || MODEL_PRICING['default'];
+  const current = Object.hasOwn(MODEL_PRICING, model) ? MODEL_PRICING[model] : undefined;
+  const original = originalPricing[model];
+  const override = current && (current.input !== original?.input || current.output !== original?.output ||
+    current.cacheReadMultiplier !== original?.cacheReadMultiplier);
+  const creation = cacheCreationTokens ?? 0;
+  const read = cacheReadTokens ?? 0;
+  const baseInput = inputTokens - creation - read;
+  if (!override && [baseInput, outputTokens, creation, read].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    // The proxy reports inclusive input and assumes a five-minute write.
+    // LLM Prices takes disjoint counts and applies the full prompt tier.
+    const bill = lookupCatalogPrice(model)?.costUsage({
+      input: baseInput, output: outputTokens, cache_read: read, cache_write_5m: creation,
+    });
+    if (bill && Number.isFinite(bill.total)) return bill.total;
+  }
+
+  const pricing = current ?? MODEL_PRICING['default'];
   const outputCost = (outputTokens / 1_000_000) * pricing.output;
 
   if (cacheCreationTokens || cacheReadTokens) {
-    // Anthropic: input_tokens includes cache tokens, so subtract them for the base portion
-    const creation = cacheCreationTokens ?? 0;
-    const read = cacheReadTokens ?? 0;
-    const baseInput = Math.max(0, inputTokens - creation - read);
-    const regularInputCost = (baseInput / 1_000_000) * pricing.input;
+    const regularInputCost = (Math.max(0, baseInput) / 1_000_000) * pricing.input;
     const cacheCreationCost = (creation / 1_000_000) * pricing.input * 1.25;
     const cacheReadCost = (read / 1_000_000) * pricing.input * (pricing.cacheReadMultiplier ?? 0.1);
     return regularInputCost + cacheCreationCost + cacheReadCost + outputCost;

@@ -42,6 +42,7 @@
   "author": "RelayPlane",
   "license": "MIT",
   "dependencies": {
+    "@mattbusel/llm-prices": "https://gitlab.com/api/v4/projects/90583742/packages/npm/@mattbusel/llm-prices/-/@mattbusel/llm-prices-1.17.0.tgz",
     "@relayplane/core": "^0.1.4",
     "fastest-levenshtein": "^1.0.16",
     "@relayplane/learning-engine": "^0.1.0",
