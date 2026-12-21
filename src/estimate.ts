@@ -12,6 +12,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { lookupCatalogPrice } from './model-pricing.js';
 import { estimateCost, MODEL_PRICING } from './telemetry.js';
 
 // ---------------------------------------------------------------------------
@@ -106,6 +107,8 @@ const MODEL_PROVIDER_PATTERNS: Array<{ pattern: RegExp; provider: string }> = [
  * Infer provider from model name.
  */
 export function inferProvider(model: string): string {
+  const row = lookupCatalogPrice(model);
+  if (row) return row.provider;
   for (const { pattern, provider } of MODEL_PROVIDER_PATTERNS) {
     if (pattern.test(model)) return provider;
   }

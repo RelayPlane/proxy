@@ -1,7 +1,9 @@
 /**
  * Model list prices, single source of truth for the proxy.
  *
- * Every price table in packages/proxy (telemetry.ts MODEL_PRICING,
+ * Estimates use the bundled LLM Prices catalog first, with these verified
+ * constants retained for missing models and unsupported billing details.
+ * Every static price table in packages/proxy (telemetry.ts MODEL_PRICING,
  * policy-analyzer.ts MODEL_COST_PER_1M) derives its Anthropic and
  * OpenAI rows from this file. Do not add a Claude or GPT price anywhere
  * else in the proxy.
@@ -68,6 +70,29 @@
  *
  * @packageDocumentation
  */
+
+import { all, parseProvider, type Price } from '@mattbusel/llm-prices';
+
+// Only use exact listed model IDs and documented aliases. A bare reseller
+// ID (e.g. openai/gpt-oss-120b) cannot tell us which host billed the call.
+const catalog = new Map<string, Price>();
+const hosts = new Set(['openrouter', 'groq', 'together', 'fireworks']);
+for (const row of all()) {
+  if (row.status !== 'listed' || row.input == null || row.output == null) continue;
+  for (const id of [row.model, ...row.aliases]) {
+    catalog.set(row.provider + '/' + id, row);
+    if (!hosts.has(row.provider)) catalog.set(id, row);
+  }
+}
+
+export function lookupCatalogPrice(model: string): Price | undefined {
+  const exact = catalog.get(model);
+  if (exact || typeof model !== 'string') return exact;
+  const slash = model.indexOf('/');
+  if (slash < 0) return undefined;
+  const provider = parseProvider(model.slice(0, slash));
+  return provider ? catalog.get(provider + model.slice(slash)) : undefined;
+}
 
 export interface ModelPrice {
   /** USD per 1M input tokens */
