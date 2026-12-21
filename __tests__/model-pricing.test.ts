@@ -20,6 +20,7 @@ import {
 } from '../src/model-pricing.js';
 import { MODEL_PRICING, estimateCost } from '../src/telemetry.js';
 import { MODEL_COST_PER_1M } from '../src/policy-analyzer.js';
+import { estimateChatRequest, inferProvider } from '../src/estimate.js';
 
 const SOURCE = fs.readFileSync(path.join(__dirname, '../src/model-pricing.ts'), 'utf-8');
 
@@ -149,5 +150,52 @@ describe('derived tables consume the source', () => {
     expect(estimateCost('claude-fable-5-1', 1_000_000, 0, 0, 1_000_000)).toBeCloseTo(0.25, 6);
     // Opus 5 keeps the standard 0.1x: $5 * 0.1 = $0.50
     expect(estimateCost('claude-opus-5', 1_000_000, 0, 0, 1_000_000)).toBeCloseTo(0.5, 6);
+  });
+});
+
+describe('catalog-backed estimates', () => {
+  it('uses the Gemini prompt tier when the local table has no model entry', () => {
+    const model = 'gemini-3.1-pro-preview';
+    const quote = estimateChatRequest({
+      model,
+      messages: [{ role: 'user', content: 'x'.repeat((250_000 - 4) * 4) }],
+      max_tokens: 2_000,
+    });
+    expect(quote.input_tokens).toBe(250_000);
+    expect(quote.provider).toBe('google');
+    expect(quote.estimated_cost_usd).toBeCloseTo(1.036, 8); // $4/$18 per million
+    expect(estimateCost(model, 200_000, 2_000)).toBeCloseTo(0.424, 8);
+    expect(estimateCost(model, 200_001, 2_000)).toBeCloseTo(0.836004, 8);
+  });
+
+  it('prices the seller explicitly and never guesses an unknown reseller', () => {
+    const model = 'openai/gpt-oss-120b';
+    expect(inferProvider('groq/' + model)).toBe('groq');
+    expect(estimateCost('groq/' + model, 1_000_000, 0)).toBeCloseTo(0.15, 8);
+    expect(estimateCost('openrouter/' + model, 1_000_000, 0)).toBeCloseTo(0.037, 8);
+    expect(estimateCost('other/gpt-4o', 1_000_000, 0)).toBe(MODEL_PRICING.default.input);
+  });
+
+  it('counts cache tokens once and includes them in the long-context threshold', () => {
+    // 150k regular at $4, 100k cached at $0.40, 2k output at $18.
+    expect(estimateCost('gemini-3.1-pro-preview', 250_000, 2_000, 0, 100_000)).toBeCloseTo(0.676, 8);
+    // 600k regular at $4, 100k writes at $5, 300k reads at $0.20.
+    expect(estimateCost('claude-opus-5-5', 1_000_000, 0, 100_000, 300_000)).toBeCloseTo(2.96, 8);
+  });
+
+  it('keeps existing pricing when a cache-write rate or model is missing', () => {
+    expect(estimateCost('gpt-4o', 1_000_000, 0, 1_000_000)).toBeCloseTo(2.5 * 1.25, 8);
+    expect(estimateCost('gpt-4-turbo', 1_000_000, 0)).toBe(MODEL_PRICING['gpt-4-turbo'].input);
+    expect(estimateCost('custom-llm', 1_000_000, 1_000_000)).toBe(4);
+  });
+
+  it('respects explicit per-model overrides including zero rates', () => {
+    const original = MODEL_PRICING['gpt-4o'];
+    try {
+      MODEL_PRICING['gpt-4o'] = { input: 0, output: 0 };
+      expect(estimateCost('gpt-4o', 1_000_000, 1_000_000)).toBe(0);
+    } finally {
+      MODEL_PRICING['gpt-4o'] = original;
+    }
   });
 });
