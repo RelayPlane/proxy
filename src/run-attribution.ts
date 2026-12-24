@@ -190,6 +190,8 @@ export interface RunRequestContext {
   historyEntry?: RunHistoryEntryLike;
   /** Budget reservations this request holds; released when its handler settles. */
   budgetHolds?: RequestHolds;
+  /** budget.perKeyCapUsd prefix this request's API key matched (key-caps.ts). Never the key itself. */
+  keyCapPrefix?: string;
 }
 
 /** Structural mirror of standalone-proxy's RequestHistoryEntry (plus the run fields). */

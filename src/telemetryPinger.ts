@@ -8,6 +8,7 @@
  * Guarantees:
  *   - never throws, never blocks startup (2.5s timeout, errors swallowed)
  *   - never sends from CI / test runs (see isCiEnvironment)
+ *   - never sends in offline mode (--offline or RELAYPLANE_OFFLINE=1)
  *   - failures are visible with RELAYPLANE_DEBUG=1 and are otherwise
  *     silent, so a dead endpoint cannot spam every startup again
  *     (the route 404'd from mid-2026 until 2026-09-04 and every start
@@ -16,6 +17,7 @@
  */
 
 import { loadConfig, saveConfig, isCiEnvironment } from './config';
+import { isOfflineMode } from './offline-mode';
 import fetch from 'node-fetch';
 
 function getVersion(): string {
@@ -43,7 +45,7 @@ export interface PingPayload {
 }
 
 export type PingResult =
-  | { sent: false; reason: 'ci' | 'opted_out' | 'throttled' }
+  | { sent: false; reason: 'ci' | 'offline' | 'opted_out' | 'throttled' }
   | { sent: true; ok: boolean; status?: number; error?: string };
 
 function debugLog(message: string): void {
@@ -72,6 +74,11 @@ export async function sendPing(event: PingEvent): Promise<PingResult> {
     if (isCiEnvironment()) {
       debugLog(`ping '${event}' skipped: CI environment`);
       return { sent: false, reason: 'ci' };
+    }
+
+    if (isOfflineMode()) {
+      debugLog(`ping '${event}' skipped: offline mode`);
+      return { sent: false, reason: 'offline' };
     }
 
     const config = loadConfig();

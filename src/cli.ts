@@ -21,7 +21,8 @@
  * Options:
  *   --port <number>    Port to listen on (default: 4100)
  *   --host <string>    Host to bind to (default: 127.0.0.1)
- *   --offline          Disable all network calls except LLM endpoints
+ *   --offline          Block every request the proxy makes on its own (pings, update
+ *                      checks, telemetry, mesh sync). Same as RELAYPLANE_OFFLINE=1
  *   --audit            Show telemetry payloads before sending
  *   -v, --verbose      Enable verbose logging
  *   -h, --help         Show this help message
@@ -58,6 +59,7 @@ import {
   printTelemetryDisclosure,
   setAuditMode,
   setOfflineMode,
+  isOfflineMode,
   getTelemetryStats,
   getTelemetryPath,
 } from './telemetry.js';
@@ -79,7 +81,7 @@ import { getAgentRegistry, loadAgentRegistry, flushAgentRegistry, renameAgent } 
 import { getRoutingLog } from './routing-log.js';
 import { resolvePolicy } from './agent-policy.js';
 import { getResponseCache } from './response-cache.js';
-import { getBudgetManager, getBudgetTracker } from './budget.js';
+import { getBudgetManager, getBudgetTracker, DEFAULT_BUDGET_CONFIG } from './budget.js';
 import { getAlertManager } from './alerts.js';
 import { getKillAudit, type KillEvent } from './kill-audit.js';
 import {
@@ -114,6 +116,7 @@ try {
  */
 async function checkForUpdate(): Promise<string | null> {
   if (process.env.RELAYPLANE_NO_UPDATE_CHECK === '1') return null;
+  if (isOfflineMode()) return null;
 
   // Primary: call our API (also logs the install ping server-side)
   try {
@@ -599,7 +602,10 @@ Options:
   --port <number>    Port to listen on (default: 4100)
   --host <string>    Host to bind to (default: 127.0.0.1)
   --allow-remote     Serve model calls forwarded from other machines (tailscale serve, reverse proxies)
-  --offline          Disable all network calls except LLM endpoints
+  --offline          Block every request the proxy makes on its own: install and
+                     lifecycle pings, update checks, usage telemetry, mesh sync.
+                     Calls to your model providers and webhooks you set still go out.
+                     Same as RELAYPLANE_OFFLINE=1.
   --audit            Show telemetry payloads before sending
   -v, --verbose      Enable verbose logging
   -h, --help         Show this help message
@@ -611,6 +617,7 @@ Environment Variables:
   GEMINI_API_KEY     Google Gemini API key (optional)
   XAI_API_KEY        xAI/Grok API key (optional)
   OPENROUTER_API_KEY OpenRouter API key (optional)
+  RELAYPLANE_OFFLINE Set to 1 to start in offline mode (same as --offline)
 
 Example:
   # Start proxy on default port
@@ -619,7 +626,7 @@ Example:
   # Start with audit mode (see telemetry before it's sent)
   npx @relayplane/proxy --audit
 
-  # Start in offline mode (no telemetry transmission)
+  # Start in offline mode (no pings, update checks, telemetry or mesh sync)
   npx @relayplane/proxy --offline
 
   # Disable telemetry completely
@@ -1834,9 +1841,10 @@ async function main(): Promise<void> {
     }
   }
 
-  // Set modes
+  // Set modes. RELAYPLANE_OFFLINE=1 counts as --offline (for service files).
   setAuditMode(audit);
   setOfflineMode(offline);
+  offline = isOfflineMode();
 
   // First run disclosure
   if (isFirstRun()) {
@@ -1900,7 +1908,7 @@ async function main(): Promise<void> {
   const creds = loadCredentials();
   console.log('  Mode:');
   if (offline) {
-    console.log('    🔒 Offline (no telemetry transmission)');
+    console.log('    🔒 Offline (no pings, update checks, telemetry or mesh sync)');
   } else if (audit) {
     console.log('    🔍 Audit (showing telemetry payloads)');
   } else if (telemetryEnabled) {
@@ -2398,7 +2406,6 @@ async function handleBudgetCommand(args: string[]): Promise<void> {
     }
     console.log(`   Daily:       $${status.dailySpend.toFixed(4)} / $${status.dailyLimit} (${status.dailyPercent.toFixed(1)}%)`);
     console.log(`   Hourly:      $${status.hourlySpend.toFixed(4)} / $${status.hourlyLimit} (${status.hourlyPercent.toFixed(1)}%)`);
-    console.log(`   Per-request: max $${config.perRequestUsd}`);
     console.log(`   On breach:   ${config.onBreach}`);
     if (status.breached) {
       console.log(`   ⚠️  BREACHED: ${status.breachType}`);
@@ -2471,6 +2478,67 @@ async function handleBudgetCommand(args: string[]): Promise<void> {
 // standalone-proxy.ts's budgetTracker init + config watcher), so a
 // `cap set` here takes effect on the live proxy without a restart.
 
+interface ActiveCapLine {
+  label: string;
+  value: string;
+  note: string;
+}
+
+function fmtUsd(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
+/**
+ * Every spend limit the proxy enforces for this budget block, with where each
+ * value comes from. `cap set` and `cap status` both print this, so no cap is
+ * ever active without the user seeing it.
+ */
+function describeActiveCaps(budget: Record<string, unknown>): ActiveCapLine[] {
+  const lines: ActiveCapLine[] = [];
+  const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const enabled = budget['enabled'] === true;
+  const dailyCap = num(budget['dailyCapUSD']);
+  const dailyUsd = num(budget['dailyUsd']);
+  const daily = dailyCap ?? (enabled ? dailyUsd ?? DEFAULT_BUDGET_CONFIG.dailyUsd : undefined);
+  lines.push({ label: 'daily', value: daily !== undefined ? fmtUsd(daily) : 'not set', note: daily !== undefined ? 'budget.dailyUsd / dailyCapUSD' : 'relayplane cap set --day <usd>' });
+
+  if (enabled) {
+    const hourly = num(budget['hourlyUsd']);
+    lines.push(hourly !== undefined
+      ? { label: 'hourly', value: fmtUsd(hourly), note: daily !== undefined && hourly >= daily ? 'same as daily, so no separate hourly limit' : 'budget.hourlyUsd' }
+      : { label: 'hourly', value: fmtUsd(DEFAULT_BUDGET_CONFIG.hourlyUsd), note: 'default, because budget.hourlyUsd is not set' });
+
+    if ('sessionCapUsd' in budget && budget['sessionCapUsd'] === null) {
+      lines.push({ label: 'per Claude Code session', value: 'off', note: 'set budget.sessionCapUsd to a number to turn it on' });
+    } else {
+      const session = num(budget['sessionCapUsd']);
+      lines.push(session !== undefined
+        ? { label: 'per Claude Code session', value: fmtUsd(session), note: 'budget.sessionCapUsd' }
+        : { label: 'per Claude Code session', value: fmtUsd(DEFAULT_BUDGET_CONFIG.sessionCapUsd ?? 0), note: 'default, because budget.sessionCapUsd is not set' });
+    }
+  }
+
+  const perKey = budget['perKeyCapUsd'];
+  if (perKey && typeof perKey === 'object' && !Array.isArray(perKey)) {
+    for (const [prefix, v] of Object.entries(perKey as Record<string, unknown>)) {
+      const cap = num(v);
+      if (cap !== undefined && cap > 0 && prefix !== '') {
+        const shown = prefix.length > 12 ? `${prefix.slice(0, 12)}...` : prefix;
+        lines.push({ label: `per key ${shown}`, value: `${fmtUsd(cap)}/day`, note: 'budget.perKeyCapUsd' });
+      }
+    }
+  }
+  return lines;
+}
+
+function printActiveCaps(budget: Record<string, unknown>): void {
+  const lines = describeActiveCaps(budget);
+  const width = Math.max(...lines.map(l => l.label.length));
+  for (const l of lines) {
+    console.log(`     ${l.label.padEnd(width)}  ${l.value.padEnd(10)} ${l.note}`);
+  }
+}
+
 function handleCapCommand(args: string[]): void {
   const sub = args[0] ?? 'status';
 
@@ -2490,7 +2558,14 @@ function handleCapCommand(args: string[]): void {
     // that returns 429 budget_exceeded) and the BudgetTracker mirror
     // (dailyCapUSD). Before this, only dailyCapUSD was written and nothing
     // blocked (install test 2026-09-04 row 3i).
-    config.budget = { ...existing, enabled: true, dailyUsd: amount, dailyCapUSD: amount, onBreach };
+    const next: Record<string, unknown> = { ...existing, enabled: true, dailyUsd: amount, dailyCapUSD: amount, onBreach };
+    // Turning on the BudgetManager must not bring in caps nobody asked for. Its
+    // defaults are a $10 hourly cap and a $1.00 cap per Claude Code session, so
+    // write explicit values unless the user already chose their own: hourly
+    // equal to the daily cap (no separate hourly limit) and no per-session cap.
+    if (typeof existing['hourlyUsd'] !== 'number') next['hourlyUsd'] = amount;
+    if (!('sessionCapUsd' in existing)) next['sessionCapUsd'] = null;
+    config.budget = next as typeof config.budget;
     saveRelayplaneConfig(config);
 
     console.log('');
@@ -2500,20 +2575,24 @@ function handleCapCommand(args: string[]): void {
     } else {
       console.log(`   budget.onBreach is "${onBreach}", so requests are ${onBreach === 'downgrade' ? 'downgraded' : 'allowed with a warning'} past the cap. Set it to "block" to hard-stop.`);
     }
+    console.log('');
+    console.log('   Limits now active:');
+    printActiveCaps(next);
+    console.log('');
     console.log('   A running proxy reloads the config within seconds; no restart needed.');
-    console.log('   Check it: relayplane budget status');
+    console.log('   Check it: relayplane cap status');
     console.log('');
     return;
   }
 
   // status (default)
   const config = loadRelayplaneConfig();
-  const cap = config.budget?.dailyCapUSD;
+  const budget = (config.budget ?? {}) as Record<string, unknown>;
   console.log('');
-  console.log('🧢 Spend Cap');
-  console.log(`   Daily cap: ${typeof cap === 'number' ? '$' + cap.toFixed(2) : 'not set'}`);
+  console.log('🧢 Spend Caps');
+  printActiveCaps(budget);
   console.log('');
-  console.log('   To set:  relayplane cap set --day <usd>');
+  console.log('   To set the daily cap:  relayplane cap set --day <usd>');
   console.log('');
 }
 

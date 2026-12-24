@@ -1,5 +1,5 @@
 /**
- * Osmosis Knowledge Mesh — Integrated into RelayPlane Proxy
+ * Osmosis Knowledge Mesh, Integrated into RelayPlane Proxy
  *
  * Self-contained mesh learning layer: capture, store, fitness, sync.
  * No external mesh packages required.
@@ -12,6 +12,7 @@ import { captureRequest } from './capture.js';
 import { recalculateFitness } from './fitness.js';
 import { MeshSyncManager, syncWithMesh } from './sync.js';
 import type { CaptureEvent, SyncResult } from './types.js';
+import { isOfflineMode } from '../offline-mode.js';
 
 export { MeshStore } from './store.js';
 export { captureRequest } from './capture.js';
@@ -86,7 +87,9 @@ export function initMeshLayer(config: MeshConfig, apiKey?: string): MeshHandle {
 
   // Start sync manager if contributing
   let syncManager: MeshSyncManager | null = null;
-  if (config.contribute) {
+  // Offline mode (--offline / RELAYPLANE_OFFLINE=1): atoms are still captured
+  // locally, but nothing is pushed to or pulled from the mesh server.
+  if (config.contribute && !isOfflineMode()) {
     syncManager = new MeshSyncManager(store, config.endpoint, config.sync_interval_ms, apiKey);
     syncManager.start();
     console.log(`[MESH] Sync started (interval: ${config.sync_interval_ms / 1000}s, endpoint: ${config.endpoint})`);
@@ -120,6 +123,9 @@ export function initMeshLayer(config: MeshConfig, apiKey?: string): MeshHandle {
     },
 
     async forceSync(): Promise<SyncResult> {
+      if (isOfflineMode()) {
+        return { pushed: 0, pulled: 0, deduped: 0, errors: ['Offline mode: mesh sync is off'], timestamp: new Date().toISOString() };
+      }
       if (syncManager) {
         return syncManager.doSync();
       }

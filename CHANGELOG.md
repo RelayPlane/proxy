@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased (honesty fixes, 2026-12-24)
+
+RelayPlane is now in maintenance mode: free and open source, maintained for security and
+correctness fixes, no paid plans.
+
+### Removed
+
+- **Settings the proxy never enforced are refused instead of saved.** `PATCH /control/budget`
+  now answers `400 not_supported` (with the field names and nothing changed) for
+  `perSessionCapUsd`, `perDayCapUsd`, `ladder`, `runawayRetries`, `runawayWindowSec` and
+  `alerting`. `GET /control/budget` no longer reports them or a hard-coded
+  `alerts_fired_last_7d: 0`; it shows `session_cap_usd` (the per-session cap that is
+  enforced) instead. `relayplane budget status` no longer prints a per-request cap the
+  proxy never checked.
+
+### Fixed
+
+- **No hidden second model call.** After every proxied request the proxy called
+  `relay.run()` to log the run. `@relayplane/core` executes the prompt when it finds an
+  adapter, and it always finds one on a normal install, so every request with a provider
+  key in the environment sent the first 500 characters of the prompt to the provider a
+  second time, at your cost. `relay.run()` is now record-only.
+- **`--offline` blocks every request the proxy makes on its own**, as the help says: the
+  install ping, lifecycle events, the dashboard version check and mesh sync, as well as
+  the startup update check and usage telemetry it already skipped. `RELAYPLANE_OFFLINE=1`
+  does the same for service files. Calls to your model providers and alert webhooks you
+  set still go out.
+- **Per-API-key caps are enforced.** `budget.perKeyCapUsd` (key prefix to USD per UTC
+  day) was accepted by `PATCH /control/budget` and shown by `GET /control/budget` but never
+  refused a request. The request that would cross a key's cap now gets
+  `429 key_budget_exceeded`; spend is kept by prefix in `~/.relayplane/key-spend.json` and
+  shown on `GET /control/budget` (`per_key_spend_today`).
+- **`relayplane cap set` adds no caps you did not ask for.** Turning on the budget used to
+  bring in a $10 hourly cap and a $1.00 cap per Claude Code session without saying so. It
+  now writes `hourlyUsd` equal to the daily cap and `sessionCapUsd: null` (no per-session
+  cap) unless you already set your own, and `cap set` / `cap status` print every limit in
+  force. `sessionCapUsd: null` is new and means no per-session cap.
+
 ## Unreleased (security)
 
 ### Security

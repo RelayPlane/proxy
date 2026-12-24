@@ -6,6 +6,8 @@ A local proxy that sits between your AI agents and their model providers,
 prices every request as it happens, rolls the cost up per run and per agent,
 and lets you cap or kill spend before a loop turns into a bill.
 
+**Maintenance mode.** RelayPlane is free and open source (MIT), maintained for security and correctness fixes. There are no paid plans. Settings the proxy does not enforce are refused rather than saved.
+
 [![npm](https://img.shields.io/npm/v/@relayplane/proxy)](https://www.npmjs.com/package/@relayplane/proxy)
 [![license](https://img.shields.io/badge/license-MIT-blue)](https://github.com/RelayPlane/proxy/blob/main/LICENSE)
 [![node](https://img.shields.io/node/v/@relayplane/proxy)](https://www.npmjs.com/package/@relayplane/proxy)
@@ -52,8 +54,9 @@ Full walkthrough: [relayplane.com/docs/quickstart](https://relayplane.com/docs/q
   `neverDowngrade` policy). It is a config edit that hot-reloads, never a code
   change.
   [Routing](https://relayplane.com/docs/concepts/routing)
-- **Budget caps.** Hard limits (daily, hourly, per-request, per-session, and
-  per-run) that block, downgrade, or warn. A per-run cap 429s that one job
+- **Budget caps.** Hard limits (daily, hourly, per Claude Code session, per
+  API key, and per-run) that block, downgrade, or warn. `relayplane cap set`
+  sets the daily cap only and prints every limit in force. A per-run cap 429s that one job
   instead of stopping the whole machine. Caps hold under concurrency:
   in-flight requests reserve their estimated cost at admission.
   [Budget caps](https://relayplane.com/docs/budget-cap)
@@ -178,7 +181,10 @@ agents on their own machine.
 Passthrough by default: RelayPlane forwards your own credentials and does not
 modify your traffic unless you turn routing on. Per-request telemetry is off by
 default. The optional Osmosis mesh (anonymized routing signals shared across
-users) is off until you turn it on with `relayplane mesh on`. Full details in
+users) is off until you turn it on with `relayplane mesh on`. Anonymous install
+and lifecycle pings and an update check are on by default (`relayplane
+lifecycle off` stops the pings); `--offline` or `RELAYPLANE_OFFLINE=1` stops
+every request the proxy makes on its own. Full details in
 [docs/privacy.md](docs/privacy.md).
 
 ## License

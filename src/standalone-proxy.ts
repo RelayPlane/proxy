@@ -81,6 +81,9 @@ import { initNudge, checkAndShowNudge } from './signup-nudge.js';
 import { initStarNudge, checkAndShowStarNudge } from './star-nudge.js';
 import { handleEstimateRequest, checkEstimateRateLimit, purgeExpiredRateLimitEntries, type EstimateRateLimitEntry } from './estimate.js';
 import { sendPing } from './telemetryPinger.js';
+import { isOfflineMode } from './offline-mode.js';
+import { makeRelayRecordOnly } from './relay-record-only.js';
+import { getKeyCapTracker, requestApiKey, maskPrefix } from './key-caps.js';
 
 // Per-IP rate limit state for /v1/estimate (60 req/min per IP)
 const estimateRateMap = new Map<string, EstimateRateLimitEntry>();
@@ -243,6 +246,8 @@ let latestProxyVersionCache: { value: string | null; checkedAt: number } = { val
 const LATEST_PROXY_VERSION_TTL_MS = 30 * 60 * 1000;
 
 async function getLatestProxyVersion(): Promise<string | null> {
+  // Offline mode: the dashboard badge shows "unavailable" instead of calling out.
+  if (isOfflineMode()) return null;
   const now = Date.now();
   if (now - latestProxyVersionCache.checkedAt < LATEST_PROXY_VERSION_TTL_MS) {
     return latestProxyVersionCache.value;
@@ -5361,6 +5366,8 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
 
   // Initialize budget manager
   const budgetManager = getBudgetManager(proxyConfig.budget);
+  // Per-API-key daily caps read budget.perKeyCapUsd live, so config reloads and PATCHes apply at once.
+  const keyCapTracker = getKeyCapTracker(() => budgetManager.getConfig().perKeyCapUsd);
   if (proxyConfig.budget?.enabled) {
     try {
       budgetManager.init();
@@ -5465,6 +5472,40 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
     } catch { /* audit must never block */ }
   }
 
+  /**
+   * Per-API-key daily cap (budget.perKeyCapUsd). Check and reserve in one
+   * synchronous step; the hold is released when the request settles and the
+   * actual cost is recorded by the post-request path. Returns true when it
+   * answered 429 and the request must stop here.
+   */
+  function refuseOverKeyCap(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    projectedCost: number,
+    sessionId: string | undefined,
+    agent: string | undefined,
+  ): boolean {
+    const rc = runCtx.getStore();
+    const check = keyCapTracker.checkAndReserve(requestApiKey(req.headers), projectedCost, (release) => addBudgetHold(rc, release));
+    if (!check.blocked) {
+      if (rc && check.prefix) rc.keyCapPrefix = check.prefix;
+      return false;
+    }
+    recordCapKill(sessionId, agent, projectedCost);
+    const shown = maskPrefix(check.prefix);
+    res.writeHead(429, { 'Content-Type': 'application/json', 'x-relayplane-budget-exceeded': 'key-cap' });
+    res.end(JSON.stringify({
+      error: `Per-key daily cap reached for API keys starting ${shown}: $${check.spent.toFixed(4)} spent today (UTC)${check.reserved > 0 ? ` plus $${check.reserved.toFixed(4)} in flight` : ''} of the $${check.cap} cap. Request blocked.`,
+      type: 'key_budget_exceeded',
+      key_prefix: check.prefix,
+      spent: check.spent,
+      cap: check.cap,
+      resets_at: check.resetsAt,
+      hint: 'The cap resets at 00:00 UTC. Raise or remove it under budget.perKeyCapUsd in ~/.relayplane/config.json, or with PATCH /control/budget.',
+    }));
+    return true;
+  }
+
   function preRequestBudgetCheck(
     model: string,
     estimatedCost?: number,
@@ -5559,6 +5600,7 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
     // Record spend
     budgetManager.recordSpend(costUsd, model);
     budgetTracker.record(costUsd, model);
+    keyCapTracker.record(runCtx.getStore()?.keyCapPrefix, costUsd);
 
     // Anomaly detection
     const anomalyResult = anomalyDetector.recordAndAnalyze({
@@ -5627,8 +5669,9 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
 
   startConfigWatcher();
 
-  // Initialize RelayPlane
-  const relay = new RelayPlane({ dbPath: config.dbPath });
+  // Initialize RelayPlane. Record-only: relay.run() must log runs, never call a provider
+  // (see relay-record-only.ts for the hidden second model call this prevents).
+  const relay = makeRelayRecordOnly(new RelayPlane({ dbPath: config.dbPath }));
 
   // Startup migration: clear default routing rules so complexity config takes priority
   const clearDefaultRules = (relay.routing as { clearDefaultRules?: () => number }).clearDefaultRules;
@@ -5858,12 +5901,11 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
           hourly_pct_used: Math.round(status.hourlyPercent * 10) / 10,
           breached: status.breached,
           breach_type: status.breachType,
-          per_session_cap_usd: cfg.perSessionCapUsd ?? null,
+          // Only limits the proxy enforces (maintenance mode, smaller surface).
+          session_cap_usd: cfg.sessionCapUsd ?? null,
           per_key_caps: cfg.perKeyCapUsd ?? {},
-          ladder: cfg.ladder ?? [],
-          runaway: { retries: cfg.runawayRetries ?? 3, window_sec: cfg.runawayWindowSec ?? 90 },
-          alerting: cfg.alerting ?? {},
-          alerts_fired_last_7d: 0,
+          per_key_spend_today: keyCapTracker.spendToday(),
+          per_key_window: 'utc_day',
         }));
         return;
       }
@@ -5874,7 +5916,14 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
           const result = budgetManager.applyGuardrailsPatch(body);
           if (!result.ok) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: result.error }));
+            res.end(JSON.stringify(result.error === 'not_supported'
+              ? {
+                  ok: false,
+                  error: 'not_supported',
+                  fields: result.fields,
+                  message: `Not supported: ${(result.fields ?? []).join(', ')}. The proxy does not enforce these, so it will not save them. Supported caps: dailyUsd, hourlyUsd, sessionCapUsd, perKeyCapUsd. Nothing was changed.`,
+                }
+              : { ok: false, error: result.error }));
           } else {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true }));
@@ -8078,6 +8127,7 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
           if (requestBody) requestBody['model'] = targetModel;
         }
         Object.assign(budgetExtraHeaders, budgetCheck.headers);
+        if (refuseOverKeyCap(req, res, nativeProjectedCost, nativeSessionId, nativeExplicitAgentId ?? nativeAgentFingerprint)) return;
       }
       // ── End budget check ──
 
@@ -9625,6 +9675,7 @@ export async function startProxy(config: ProxyConfig = {}): Promise<http.Server>
         request.model = targetModel;
       }
       Object.assign(chatBudgetExtraHeaders, chatBudgetCheck.headers);
+      if (refuseOverKeyCap(req, res, chatProjectedCost, chatSessionId, chatExplicitAgentId ?? chatAgentFingerprint)) return;
     }
     // ── End budget check ──
 
@@ -10413,6 +10464,7 @@ async function handleStreamingRequest(
   // ── Post-request: budget spend + anomaly detection ──
   try {
     getBudgetManager().recordSpend(streamCost, targetModel);
+    getKeyCapTracker().record(runCtx.getStore()?.keyCapPrefix, streamCost);
     // Mirror spend into the dailyCapUSD tracker so its warn band is reachable
     // for /v1/chat/completions traffic too (symmetric with the native
     // /v1/messages postRequestRecord path). Without this the warn header at
@@ -10644,6 +10696,7 @@ async function handleNonStreamingRequest(
   // ── Post-request: budget spend + anomaly detection ──
   try {
     getBudgetManager().recordSpend(cost, targetModel);
+    getKeyCapTracker().record(runCtx.getStore()?.keyCapPrefix, cost);
     // Mirror spend into the dailyCapUSD tracker (symmetric with the native
     // /v1/messages postRequestRecord path) so the warn band is reachable here.
     getBudgetTracker().record(cost, targetModel);

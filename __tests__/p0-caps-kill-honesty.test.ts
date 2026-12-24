@@ -81,6 +81,69 @@ describe('relayplane cap set feeds the enforcing budget mechanism', () => {
   });
 });
 
+describe('relayplane cap set sets only the daily cap, and says exactly what is active (no surprise caps)', () => {
+  // Before 1.9.72, cap set turned on budget.enabled, which silently brought in the
+  // BudgetManager defaults: a $10 hourly cap and a $1.00 cap on every Claude Code
+  // session. `cap set --day 50` then blocked after $10 in an hour or $1 in a session.
+  const homes: string[] = [];
+  afterEach(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true }); });
+
+  it('fresh config: hourly is no stricter than the daily cap, per-session cap is off, and stdout lists each limit', () => {
+    const { home, configPath } = makeHome();
+    homes.push(home);
+    const res = runCli(home, ['cap', 'set', '--day', '50']);
+    expect(res.status, res.stderr).toBe(0);
+    const cfg = JSON.parse(readFileSync(configPath, 'utf8')) as { budget?: Record<string, unknown> };
+    expect(cfg.budget?.['hourlyUsd']).toBe(50);
+    expect(cfg.budget?.['sessionCapUsd']).toBeNull();
+    expect(res.stdout).toMatch(/daily\s+\$50\.00/i);
+    expect(res.stdout).toMatch(/hourly\s+\$50\.00/i);
+    expect(res.stdout).toMatch(/per Claude Code session\s+off/i);
+    expect(res.stdout).not.toContain('$1.00');
+    expect(res.stdout).not.toContain('$10.00');
+  });
+
+  it('keeps an hourly or session cap the user already set, and prints it', () => {
+    const { home, configPath } = makeHome({ budget: { hourlyUsd: 4, sessionCapUsd: 2.5 } });
+    homes.push(home);
+    const res = runCli(home, ['cap', 'set', '--day', '20']);
+    expect(res.status, res.stderr).toBe(0);
+    const cfg = JSON.parse(readFileSync(configPath, 'utf8')) as { budget?: Record<string, unknown> };
+    expect(cfg.budget?.['hourlyUsd']).toBe(4);
+    expect(cfg.budget?.['sessionCapUsd']).toBe(2.5);
+    expect(res.stdout).toMatch(/hourly\s+\$4\.00/i);
+    expect(res.stdout).toMatch(/per Claude Code session\s+\$2\.50/i);
+  });
+
+  it('cap status shows every limit in force, including defaults left by an older cap set', () => {
+    // What 1.9.71's cap set wrote: enabled with no hourly or session value, so the defaults applied.
+    const { home } = makeHome({ budget: { enabled: true, dailyUsd: 50, dailyCapUSD: 50, onBreach: 'block' } });
+    homes.push(home);
+    const res = runCli(home, ['cap', 'status']);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toMatch(/daily\s+\$50\.00/i);
+    expect(res.stdout).toMatch(/hourly\s+\$10\.00.*default/i);
+    expect(res.stdout).toMatch(/per Claude Code session\s+\$1\.00.*default/i);
+  });
+
+  it('sessionCapUsd null means no per-session cap; the $1.00 default still applies when unset', () => {
+    const off = new BudgetManager({ enabled: true, sessionCapUsd: null });
+    off.updateSessionBudget('s-off', 5, 'claude-sonnet-4-6');
+    expect(off.checkSessionBudget('s-off', 'claude-sonnet-4-6', 0.5).allowed).toBe(true);
+
+    const dflt = new BudgetManager({ enabled: true });
+    dflt.updateSessionBudget('s-default', 1.5, 'claude-sonnet-4-6');
+    expect(dflt.checkSessionBudget('s-default', 'claude-sonnet-4-6', 0.01).allowed).toBe(false);
+  });
+
+  it('a session first seen while the cap was off picks up a cap turned on later', () => {
+    const bm = new BudgetManager({ enabled: true, sessionCapUsd: null });
+    bm.updateSessionBudget('s-later', 3, 'claude-sonnet-4-6');
+    bm.updateConfig({ sessionCapUsd: 2 });
+    expect(bm.checkSessionBudget('s-later', 'claude-sonnet-4-6', 0.01).allowed).toBe(false);
+  });
+});
+
 describe('relayplane disable is honest about what it does', () => {
   const homes: string[] = [];
   afterEach(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true }); });

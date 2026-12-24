@@ -13,29 +13,6 @@ import { BudgetManager, DEFAULT_BUDGET_CONFIG } from '../src/budget.js';
 import { KillAudit } from '../src/kill-audit.js';
 
 describe('PATCH /control/budget handler logic (unit layer)', () => {
-  it('test_patch_budget_accepts_valid_guardrails_payload', () => {
-    const manager = new BudgetManager({ ...DEFAULT_BUDGET_CONFIG });
-    const patch = {
-      perSessionCapUsd: 10.0,
-      perDayCapUsd: 50.0,
-      ladder: [
-        { from: 'claude-opus-4-6', to: 'claude-sonnet-4-6', triggerPct: 80 },
-      ],
-      runawayRetries: 4,
-      runawayWindowSec: 120,
-      alerting: { telegram: true, telegramChatId: '12345' },
-    };
-    const result = manager.applyGuardrailsPatch(patch);
-    expect(result.ok).toBe(true);
-    const cfg = manager.getConfig();
-    expect(cfg.perSessionCapUsd).toBe(10.0);
-    expect(cfg.perDayCapUsd).toBe(50.0);
-    expect(cfg.ladder).toHaveLength(1);
-    expect(cfg.runawayRetries).toBe(4);
-    expect(cfg.runawayWindowSec).toBe(120);
-    expect(cfg.alerting?.telegram).toBe(true);
-    expect(cfg.alerting?.telegramChatId).toBe('12345');
-  });
 
   it('test_patch_budget_rejects_per_key_cap_negative', () => {
     const manager = new BudgetManager({ ...DEFAULT_BUDGET_CONFIG });
@@ -44,23 +21,6 @@ describe('PATCH /control/budget handler logic (unit layer)', () => {
     });
     expect(result.ok).toBe(false);
     expect(result.error).toBeDefined();
-  });
-
-  it('test_get_budget_response_includes_new_fields', () => {
-    const manager = new BudgetManager({ ...DEFAULT_BUDGET_CONFIG });
-    manager.applyGuardrailsPatch({
-      perSessionCapUsd: 7.5,
-      ladder: [{ from: 'gpt-4o', to: 'gpt-4o-mini', triggerPct: 85 }],
-      runawayRetries: 3,
-      runawayWindowSec: 90,
-    });
-    const cfg = manager.getConfig();
-    expect(cfg).toHaveProperty('perSessionCapUsd');
-    expect(cfg).toHaveProperty('ladder');
-    expect(cfg).toHaveProperty('runawayRetries');
-    expect(cfg).toHaveProperty('runawayWindowSec');
-    expect(cfg).toHaveProperty('alerting');
-    expect(cfg).toHaveProperty('perKeyCapUsd');
   });
 });
 
@@ -129,18 +89,6 @@ describe('BudgetManager.applyGuardrailsPatch - per-key cap validation', () => {
     });
     expect(result.ok).toBe(false);
   });
-
-  it('test_alerting_email_stores_address', () => {
-    const manager = new BudgetManager({ ...DEFAULT_BUDGET_CONFIG });
-    const result = manager.applyGuardrailsPatch({
-      alerting: {
-        email: true,
-        emailAddress: 'ops@example.com',
-      },
-    });
-    expect(result.ok).toBe(true);
-    expect(manager.getConfig().alerting?.emailAddress).toBe('ops@example.com');
-  });
 });
 
 describe('standalone-proxy.ts guardrails HTTP handler wiring', () => {
@@ -159,33 +107,6 @@ describe('standalone-proxy.ts guardrails HTTP handler wiring', () => {
 
   it('test_standalone_proxy_has_get_control_kills_handler', () => {
     expect(proxySource).toMatch(/req\.method\s*===?\s*['"]GET['"]\s*&&\s*pathname\s*===?\s*['"]\/control\/kills['"]/);
-  });
-
-  it('test_get_budget_response_includes_per_session_cap_usd', () => {
-    const budgetGetBlock = proxySource.slice(
-      proxySource.indexOf("req.method === 'GET' && pathname === '/control/budget'"),
-    );
-    const blockEnd = budgetGetBlock.indexOf('return;');
-    const handlerBlock = budgetGetBlock.slice(0, blockEnd);
-    expect(handlerBlock).toContain('per_session_cap_usd');
-  });
-
-  it('test_get_budget_response_includes_ladder', () => {
-    const budgetGetBlock = proxySource.slice(
-      proxySource.indexOf("req.method === 'GET' && pathname === '/control/budget'"),
-    );
-    const blockEnd = budgetGetBlock.indexOf('return;');
-    const handlerBlock = budgetGetBlock.slice(0, blockEnd);
-    expect(handlerBlock).toContain('ladder');
-  });
-
-  it('test_get_budget_response_includes_alerts_fired_last_7d', () => {
-    const budgetGetBlock = proxySource.slice(
-      proxySource.indexOf("req.method === 'GET' && pathname === '/control/budget'"),
-    );
-    const blockEnd = budgetGetBlock.indexOf('return;');
-    const handlerBlock = budgetGetBlock.slice(0, blockEnd);
-    expect(handlerBlock).toContain('alerts_fired_last_7d');
   });
 
   it('test_patch_handler_calls_applyGuardrailsPatch', () => {

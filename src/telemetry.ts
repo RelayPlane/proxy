@@ -23,6 +23,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getDeviceId, isTelemetryEnabled, getConfigDir } from './config.js';
+import { isOfflineMode } from './offline-mode.js';
 import { anthropicPricingRows, openaiPricingRows, type ModelPrice } from './model-pricing.js';
 
 /**
@@ -80,7 +81,6 @@ const TELEMETRY_FILE = (() => { try { return path.join(getConfigDir(), 'telemetr
 // In-memory buffer for audit mode
 let auditBuffer: TelemetryEvent[] = [];
 let auditMode = false;
-let offlineMode = false;
 
 /**
  * Task type inference based on token patterns
@@ -194,18 +194,11 @@ export function isAuditMode(): boolean {
 }
 
 /**
- * Set offline mode - disables all network calls except LLM
+ * Offline mode lives in offline-mode.ts so every module that makes a request
+ * of its own (pings, lifecycle events, update checks, mesh) reads one switch.
+ * Re-exported here for the existing public API.
  */
-export function setOfflineMode(enabled: boolean): void {
-  offlineMode = enabled;
-}
-
-/**
- * Check if offline mode is enabled
- */
-export function isOfflineMode(): boolean {
-  return offlineMode;
-}
+export { setOfflineMode, isOfflineMode } from './offline-mode.js';
 
 /**
  * Get pending audit events
@@ -383,7 +376,7 @@ let flushTimeout: ReturnType<typeof setTimeout> | null = null;
  * Queue an event for cloud upload
  */
 export function queueForUpload(event: TelemetryEvent): void {
-  if (offlineMode) return;
+  if (isOfflineMode()) return;
   
   uploadQueue.push(event);
   
@@ -406,7 +399,7 @@ export function queueForUpload(event: TelemetryEvent): void {
  * Uses authenticated endpoint if API key available, otherwise anonymous endpoint
  */
 export async function flushTelemetryToCloud(): Promise<void> {
-  if (offlineMode || uploadQueue.length === 0) return;
+  if (isOfflineMode() || uploadQueue.length === 0) return;
   
   const apiKey = getApiKey();
   

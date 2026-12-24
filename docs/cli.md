@@ -30,7 +30,7 @@ relayplane [command] [options]
 |------|---------|-------------|
 | `--port <n>` | `4100` | Port to listen on |
 | `--host <s>` | `127.0.0.1` | Host to bind to |
-| `--offline` | - | No network calls except LLM endpoints |
+| `--offline` | - | Block every request the proxy makes on its own (install and lifecycle pings, update checks, usage telemetry, mesh sync). Model provider calls and webhooks you set still go out. Same as `RELAYPLANE_OFFLINE=1` (1.9.72+) |
 | `--audit` | - | Show telemetry payloads before sending |
 | `-v, --verbose` | - | Verbose logging |
 

@@ -378,6 +378,11 @@ export async function spawnProxy(opts: {
    * one, a dummy ANTHROPIC_API_KEY so hasAnthropicAuth passes.
    */
   anthropicBaseUrl?: string;
+  /**
+   * Start with --offline (default true, so no suite can phone home). Only the
+   * offline test turns it off, to prove its outbound sniffer sees the pings.
+   */
+  offline?: boolean;
 }): Promise<SpawnedProxy> {
   const port = await freePort();
   const extraEnv: Record<string, string> = { ...(opts.env ?? {}) };
@@ -386,7 +391,7 @@ export async function spawnProxy(opts: {
     if (!extraEnv['ANTHROPIC_API_KEY']) extraEnv['ANTHROPIC_API_KEY'] = 'sk-ant-dummy';
   }
   const env = cleanEnv(opts.home, extraEnv);
-  const proc = spawn(process.execPath, [cliPath, 'start', '--port', String(port), '--offline', ...(opts.args ?? [])], {
+  const proc = spawn(process.execPath, [cliPath, 'start', '--port', String(port), ...(opts.offline === false ? [] : ['--offline']), ...(opts.args ?? [])], {
     cwd: packageRoot,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

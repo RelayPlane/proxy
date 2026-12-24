@@ -81,8 +81,11 @@ export interface BudgetConfig {
   alertWebhook?: string;
   /** Alert thresholds as percentages of daily limit */
   alertThresholds: number[];
-  /** Per-session spend cap in USD (default: 1.00). Session budget is only active when a session ID is present. */
-  sessionCapUsd: number;
+  /**
+   * Per Claude Code session spend cap in USD (default: 1.00). Applies only when a
+   * session id is present. null = no per-session cap (what `relayplane cap set` writes).
+   */
+  sessionCapUsd: number | null;
   /** Model downgrade ladder: when a session exceeds 80% of its cap, downgrade to the next rung */
   modelLadder: string[];
   /**
@@ -96,19 +99,23 @@ export interface BudgetConfig {
    * When daily spend / dailyCapUSD >= warningThreshold, a warning header is added.
    */
   warningThreshold?: number;
-  /** Per-session spend cap in USD (guardrails UI field). */
+  /** NOT SUPPORTED: refused by applyGuardrailsPatch. Use sessionCapUsd. */
   perSessionCapUsd?: number;
-  /** Per-day spend cap in USD (guardrails UI field). */
+  /** NOT SUPPORTED: refused by applyGuardrailsPatch. Use dailyUsd. */
   perDayCapUsd?: number;
-  /** Per-API-key spend caps keyed by key prefix. */
+  /**
+   * Per-API-key spend caps: key prefix to USD per UTC day. Matched against the key the
+   * client sends (x-api-key or Authorization: Bearer), longest prefix wins, always blocks.
+   * Enforced by key-caps.ts, independent of `enabled` and `onBreach`.
+   */
   perKeyCapUsd?: Record<string, number>;
-  /** Auto-downgrade ladder entries. */
+  /** NOT SUPPORTED: auto-downgrade ladder, never applied. Refused by applyGuardrailsPatch. */
   ladder?: Array<{ from: string; to: string; triggerPct: number }>;
-  /** Runaway loop detection: number of retries before kill. */
+  /** NOT SUPPORTED: runaway-loop kill is not built. Refused by applyGuardrailsPatch. */
   runawayRetries?: number;
-  /** Runaway loop detection: time window in seconds. */
+  /** NOT SUPPORTED: see runawayRetries. */
   runawayWindowSec?: number;
-  /** Alerting fanout configuration. */
+  /** NOT SUPPORTED: no alert fanout is built. Refused by applyGuardrailsPatch. */
   alerting?: {
     telegram?: boolean;
     email?: boolean;
@@ -172,6 +179,19 @@ interface SpendRecord {
 }
 
 // ─── Defaults ────────────────────────────────────────────────────────
+
+/**
+ * Guardrail settings the proxy does not enforce. PATCH /control/budget refuses them
+ * with `not_supported` instead of saving a limit that does nothing.
+ */
+export const UNENFORCED_GUARDRAIL_FIELDS = [
+  'perSessionCapUsd',
+  'perDayCapUsd',
+  'ladder',
+  'runawayRetries',
+  'runawayWindowSec',
+  'alerting',
+] as const;
 
 export const DEFAULT_BUDGET_CONFIG: BudgetConfig = {
   enabled: false,
@@ -304,54 +324,38 @@ export class BudgetManager {
     return { ...this.config };
   }
 
-  applyGuardrailsPatch(patch: Partial<BudgetConfig>): { ok: boolean; error?: string } {
-    const capFields: Array<keyof BudgetConfig> = ['perSessionCapUsd', 'perDayCapUsd'];
-    for (const field of capFields) {
-      const val = patch[field];
-      if (val !== undefined && typeof val === 'number' && val < 0) {
+  applyGuardrailsPatch(patch: Partial<BudgetConfig>): { ok: boolean; error?: string; fields?: string[] } {
+    // Smaller surface (maintenance mode, 2026-12-24): refuse settings the proxy stores
+    // but never enforces, so nobody believes a limit is protecting them when it is not.
+    const unsupported = UNENFORCED_GUARDRAIL_FIELDS.filter((f) => patch[f] !== undefined);
+    if (unsupported.length > 0) {
+      return { ok: false, error: 'not_supported', fields: [...unsupported] };
+    }
+    if (patch.sessionCapUsd !== undefined && patch.sessionCapUsd !== null) {
+      if (typeof patch.sessionCapUsd !== 'number' || !Number.isFinite(patch.sessionCapUsd) || patch.sessionCapUsd < 0) {
         return { ok: false, error: 'invalid_cap' };
       }
     }
-    if (patch.ladder !== undefined) {
-      for (const row of patch.ladder) {
-        if (!row.from || !row.to) return { ok: false, error: 'invalid_ladder_row' };
-        if (row.from === row.to) return { ok: false, error: 'invalid_ladder_row' };
-        if (row.triggerPct < 1 || row.triggerPct > 99) return { ok: false, error: 'invalid_ladder_row' };
-      }
-    }
     if (patch.perKeyCapUsd !== undefined) {
-      for (const [, val] of Object.entries(patch.perKeyCapUsd)) {
-        if (typeof val !== 'number' || val <= 0) {
+      for (const [prefix, val] of Object.entries(patch.perKeyCapUsd)) {
+        if (prefix.trim() === '' || typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
           return { ok: false, error: 'invalid_per_key_cap' };
         }
       }
-    }
-    if (patch.runawayRetries !== undefined && patch.runawayRetries < 1) {
-      return { ok: false, error: 'invalid_runaway' };
-    }
-    if (patch.runawayWindowSec !== undefined && patch.runawayWindowSec < 5) {
-      return { ok: false, error: 'invalid_runaway' };
     }
     this.config = { ...this.config, ...patch };
     return { ok: true };
   }
 
+  /** Only limits the proxy enforces: per Claude Code session and per API key. */
   getGuardrailsSummary(): {
-    per_session_cap_usd: number | null;
+    session_cap_usd: number | null;
     per_key_caps: Record<string, number>;
-    ladder: Array<{ from: string; to: string; triggerPct: number }>;
-    runaway: { retries: number; window_sec: number };
-    alerting: Record<string, unknown>;
-    alerts_fired_last_7d: number;
   } {
     const cfg = this.config;
     return {
-      per_session_cap_usd: cfg.perSessionCapUsd ?? null,
+      session_cap_usd: cfg.sessionCapUsd ?? null,
       per_key_caps: cfg.perKeyCapUsd ?? {},
-      ladder: cfg.ladder ?? [],
-      runaway: { retries: cfg.runawayRetries ?? 3, window_sec: cfg.runawayWindowSec ?? 90 },
-      alerting: cfg.alerting ?? {},
-      alerts_fired_last_7d: 0,
     };
   }
 
@@ -553,7 +557,13 @@ export class BudgetManager {
     }
     const record = this._getOrCreateSessionRecord(sessionId, this.config.sessionCapUsd);
     const spent = record.spentUsd;
-    const cap = record.capUsd;
+    // A record's own cap (setSessionCap, or the default when it was first seen) wins.
+    // 0 means it was first seen with the cap off, so the current config decides.
+    const configCap = this.config.sessionCapUsd;
+    const cap = record.capUsd > 0 ? record.capUsd : (typeof configCap === 'number' && configCap > 0 ? configCap : null);
+    if (cap === null) {
+      return { allowed: true, model: requestedModel, spent, cap: 0 };
+    }
     const projected = Math.max(0, projectedCost ?? 0);
     const committed = spent + this.sessionReservations.reserved(sessionId);
 
@@ -686,7 +696,7 @@ export class BudgetManager {
 
   // ─── Private session helpers ──────────────────────────────────────
 
-  private _getOrCreateSessionRecord(sessionId: string, defaultCap: number): SessionBudgetRecord {
+  private _getOrCreateSessionRecord(sessionId: string, defaultCap: number | null): SessionBudgetRecord {
     if (this.sessionCache.has(sessionId)) {
       return this.sessionCache.get(sessionId)!;
     }
@@ -712,7 +722,8 @@ export class BudgetManager {
     const now = Date.now();
     const record: SessionBudgetRecord = {
       sessionId,
-      capUsd: defaultCap,
+      // 0 = no cap of its own (per-session cap off when first seen)
+      capUsd: typeof defaultCap === 'number' && defaultCap > 0 ? defaultCap : 0,
       spentUsd: 0,
       modelUsed: '',
       createdAt: now,

@@ -9,20 +9,6 @@ describe('Guardrails budget summary - alerts_fired_last_7d', () => {
     budget = new BudgetManager({ ...DEFAULT_BUDGET_CONFIG });
   });
 
-  it('test_getGuardrailsSummary_includes_alerts_fired_last_7d', () => {
-    const summary = budget.getGuardrailsSummary();
-    expect(summary).toHaveProperty('alerts_fired_last_7d');
-    expect(typeof summary.alerts_fired_last_7d).toBe('number');
-    expect(summary.alerts_fired_last_7d).toBeGreaterThanOrEqual(0);
-  });
-
-  it('test_getGuardrailsSummary_includes_per_session_cap_usd', () => {
-    budget.applyGuardrailsPatch({ perSessionCapUsd: 7.5 });
-    const summary = budget.getGuardrailsSummary();
-    expect(summary).toHaveProperty('per_session_cap_usd');
-    expect(summary.per_session_cap_usd).toBe(7.5);
-  });
-
   it('test_getGuardrailsSummary_includes_per_key_caps', () => {
     budget.applyGuardrailsPatch({
       perKeyCapUsd: { 'sk-ant-abc': 10.0 },
@@ -30,33 +16,6 @@ describe('Guardrails budget summary - alerts_fired_last_7d', () => {
     const summary = budget.getGuardrailsSummary();
     expect(summary).toHaveProperty('per_key_caps');
     expect(summary.per_key_caps).toEqual({ 'sk-ant-abc': 10.0 });
-  });
-
-  it('test_getGuardrailsSummary_includes_ladder', () => {
-    const ladder = [
-      { from: 'claude-opus-4-6', to: 'claude-sonnet-4-6', triggerPct: 80 },
-    ];
-    budget.applyGuardrailsPatch({ ladder });
-    const summary = budget.getGuardrailsSummary();
-    expect(summary).toHaveProperty('ladder');
-    expect(summary.ladder).toHaveLength(1);
-    expect(summary.ladder[0].from).toBe('claude-opus-4-6');
-  });
-
-  it('test_getGuardrailsSummary_includes_runaway', () => {
-    const summary = budget.getGuardrailsSummary();
-    expect(summary).toHaveProperty('runaway');
-    expect(summary.runaway).toEqual({ retries: 3, window_sec: 90 });
-  });
-
-  it('test_getGuardrailsSummary_includes_alerting', () => {
-    budget.applyGuardrailsPatch({
-      alerting: { telegram: true, telegramChatId: '12345' },
-    });
-    const summary = budget.getGuardrailsSummary();
-    expect(summary).toHaveProperty('alerting');
-    expect(summary.alerting.telegram).toBe(true);
-    expect(summary.alerting.telegramChatId).toBe('12345');
   });
 });
 

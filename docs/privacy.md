@@ -50,11 +50,11 @@ relayplane start --audit
 relayplane start --offline
 ```
 
-Disables all network calls except the actual LLM requests. No telemetry transmission, no cloud features. The proxy still tracks everything locally for your dashboard.
+Blocks every request the proxy makes on its own: install and lifecycle pings, update checks (startup and the dashboard badge), usage telemetry and mesh sync. Calls to your model providers and alert webhooks you set still go out. `RELAYPLANE_OFFLINE=1` does the same. The proxy still tracks everything locally for your dashboard. (1.9.72+; in 1.9.71 and earlier the flag skipped only the startup update check and usage telemetry.)
 
 ## Osmosis mesh
 
-Mesh (on by default) shares anonymized routing signals: model, tokens, cost, latency, success/fail, never prompts. Opt out: `relayplane mesh off`.
+Mesh (off by default since 1.9.5) shares anonymized routing signals: model, tokens, cost, latency, success/fail, never prompts. Turn it on with `relayplane mesh on`, off with `relayplane mesh off`.
 
 ## Your keys stay yours
 

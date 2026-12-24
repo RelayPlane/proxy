@@ -12,7 +12,8 @@
  * Encoded as TelemetryEvent with task_type = event name, model = 'lifecycle',
  * all numeric fields 0. The run events carry no run id, no label, no agent
  * name and no cost: only the fact that attribution is being used at all.
- * Fails silently , never crashes the proxy.
+ * Fails silently , never crashes the proxy. Sends nothing in offline mode
+ * (--offline or RELAYPLANE_OFFLINE=1), and marks nothing as sent either.
  *
  * @packageDocumentation
  */
@@ -20,6 +21,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getDeviceId, isLifecycleEnabled, getConfigDir } from './config.js';
+import { isOfflineMode } from './offline-mode.js';
 
 const MESH_API_URL = process.env.RELAYPLANE_API_URL || 'https://api.relayplane.com';
 const LIFECYCLE_FILE = (() => { try { return path.join(getConfigDir(), 'lifecycle.json'); } catch { return ''; } })();
@@ -91,6 +93,11 @@ function saveLifecycleState(state: LifecycleState): void {
   }
 }
 
+/** Lifecycle events go out only when lifecycle is on AND the proxy is not offline. */
+function lifecycleAllowed(): boolean {
+  return isLifecycleEnabled() && !isOfflineMode();
+}
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -101,6 +108,7 @@ function todayIso(): string {
  * placeholder values for non-applicable fields.
  */
 async function sendLifecycleEvent(eventType: LifecycleEventType): Promise<void> {
+  if (isOfflineMode()) return;
   const endpoint = `${MESH_API_URL}/v1/telemetry/anonymous`;
 
   const event = {
@@ -137,7 +145,7 @@ async function sendLifecycleEvent(eventType: LifecycleEventType): Promise<void> 
  * Subsequent calls are no-ops.
  */
 export function maybeFireActivated(): void {
-  if (!isLifecycleEnabled()) return;
+  if (!lifecycleAllowed()) return;
 
   try {
     const state = loadLifecycleState();
@@ -157,7 +165,7 @@ export function maybeFireActivated(): void {
  * Call on proxy startup.
  */
 export function maybeSendSessionHeartbeat(): void {
-  if (!isLifecycleEnabled()) return;
+  if (!lifecycleAllowed()) return;
 
   try {
     const state = loadLifecycleState();
@@ -178,7 +186,7 @@ export function maybeSendSessionHeartbeat(): void {
  * Idempotent , safe to call multiple times but only sends once per day to avoid spam.
  */
 export function fireDashboardLinked(): void {
-  if (!isLifecycleEnabled()) return;
+  if (!lifecycleAllowed()) return;
   sendLifecycleEvent('proxy.dashboard_linked').catch(() => {});
 }
 
@@ -188,7 +196,7 @@ export function fireDashboardLinked(): void {
  * Subsequent calls are no-ops. Carries no run id and no label.
  */
 export function maybeFireRunFirstAttributed(): void {
-  if (!isLifecycleEnabled()) return;
+  if (!lifecycleAllowed()) return;
 
   try {
     const state = loadLifecycleState();
@@ -210,7 +218,7 @@ export function maybeFireRunFirstAttributed(): void {
  * count that jumps straight past 10 still reports the higher milestone only.
  */
 export function maybeFireRunMilestone(count: number): void {
-  if (!isLifecycleEnabled()) return;
+  if (!lifecycleAllowed()) return;
   if (!Number.isFinite(count)) return;
 
   try {

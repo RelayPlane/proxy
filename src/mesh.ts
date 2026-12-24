@@ -10,6 +10,7 @@
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import type { MeshConfig } from './relay-config.js';
+import { isOfflineMode } from './offline-mode.js';
 
 // Lazy-loaded mesh modules (graceful degradation if unavailable)
 let AtomStore: any;
@@ -119,7 +120,7 @@ export async function initMesh(config: MeshConfig): Promise<MeshHandle> {
 
     // Start auto-sync if contributing
     let autoSync: { stop(): void } | null = null;
-    if (config.contribute) {
+    if (config.contribute && !isOfflineMode()) {
       const syncConfig = resolveSyncConfig({
         meshUrl: config.meshUrl,
         autoSync: true,
@@ -151,7 +152,7 @@ export async function initMesh(config: MeshConfig): Promise<MeshHandle> {
             params.latencyMs,
           );
         } catch (err) {
-          // Silent — don't break proxy for mesh capture errors
+          // Silent, don't break proxy for mesh capture errors
         }
       },
 
@@ -185,7 +186,7 @@ export async function initMesh(config: MeshConfig): Promise<MeshHandle> {
       },
 
       async sync() {
-        if (!config.contribute) return null;
+        if (!config.contribute || isOfflineMode()) return null;
         try {
           const { syncWithMesh } = await import('@relayplane/mesh-sync');
           const result = await syncWithMesh(store, config.meshUrl);
