@@ -720,6 +720,9 @@ export const CLOUD_TO_OLLAMA_MODEL_MAP: Record<string, string> = {
   'gpt-4o-mini': 'llama3.2',
   'gpt-4.1': 'llama3.2',
   // Google → Ollama
+  'gemini-3.8-flash': 'llama3.2',
+  'gemini-3.6-flash': 'llama3.2',
+  'gemini-3.5-flash-lite': 'llama3.2',
   'gemini-2.0-flash': 'llama3.2',
   'gemini-2.0-flash-lite': 'llama3.2',
 };

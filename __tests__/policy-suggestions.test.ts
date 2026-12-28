@@ -247,7 +247,7 @@ describe('suggestPolicies: savings', () => {
 describe('suggestPolicies complexity downgrades', () => {
   it('routes a simple code request from the preferred sonnet tier down to haiku', () => {
     const [suggestion] = suggestPolicies([makeAnalysis({
-      currentModel: 'anthropic/claude-sonnet-4-5',
+      currentModel: 'anthropic/claude-sonnet-5-5',
     })], ['anthropic']);
     expect(suggestion!.downgradeTo).toBe('anthropic/claude-haiku-4-5');
     expect(suggestion!.noSuggestion).toBeUndefined();
@@ -259,10 +259,10 @@ describe('suggestPolicies complexity downgrades', () => {
       neverDowngrade: suggestion!.neverDowngrade,
     } } };
     const resolve = (complexity: 'simple' | 'moderate' | 'complex') =>
-      resolvePolicy(policy, undefined, 'coder', 'code', complexity, 'anthropic/claude-opus-4-5');
+      resolvePolicy(policy, undefined, 'coder', 'code', complexity, 'anthropic/claude-opus-5-5');
     expect(resolve('simple').model).toBe('anthropic/claude-haiku-4-5');
-    expect(resolve('moderate').model).toBe('anthropic/claude-sonnet-4-5');
-    expect(resolve('complex').model).toBe('anthropic/claude-opus-4-5');
+    expect(resolve('moderate').model).toBe('anthropic/claude-sonnet-5-5');
+    expect(resolve('complex').model).toBe('anthropic/claude-opus-5-5');
     expect(resolve('simple').model).toBe('anthropic/claude-haiku-4-5');
   });
 

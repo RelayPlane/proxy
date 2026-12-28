@@ -149,7 +149,17 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   'gpt-4': { input: 30.0, output: 60.0 },
   'gpt-3.5-turbo': { input: 0.5, output: 1.5 },
 
-  // Google (unverified, pre-2026 values)
+  // Google, https://aistudio.google.com/docs/pricing (checked 2026-12-28;
+  // 3.8 and 3.6 Flash use the list price from 2027-01-01)
+  'gemini-3.8-flash': { input: 1.50, output: 7.50 },
+  'gemini-3.6-flash': { input: 1.50, output: 7.50 },
+  'gemini-3.5-flash-lite': { input: 0.30, output: 2.50 },
+  'gemini-3.1-flash-lite': { input: 0.25, output: 1.50 },
+  'gemini-3.1-pro-preview': { input: 2.00, output: 12.00 },
+  'gemini-3-flash-preview': { input: 0.50, output: 3.00 },
+  'gemini-2.5-flash-lite': { input: 0.10, output: 0.40 },
+
+  // Google older ids, kept to cost past usage (unverified, pre-2026 values)
   'gemini-1.5-pro': { input: 1.25, output: 5.0 },
   'gemini-1.5-flash': { input: 0.075, output: 0.30 },
   'gemini-2.0-flash': { input: 0.10, output: 0.40 },

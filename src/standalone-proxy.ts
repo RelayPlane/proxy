@@ -418,7 +418,7 @@ export const MODEL_MAPPING: Record<string, { provider: Provider; model: string }
   // Anthropic models (using correct API model IDs)
   'claude-opus-4-5': { provider: 'anthropic', model: 'claude-opus-4-6' },
   'claude-sonnet-4': { provider: 'anthropic', model: 'claude-sonnet-5-5' },
-  'claude-3-5-sonnet': { provider: 'anthropic', model: 'claude-3-5-sonnet-latest' },
+  'claude-3-5-sonnet': { provider: 'anthropic', model: 'claude-sonnet-5-5' },
   'claude-3-5-haiku': { provider: 'anthropic', model: 'claude-haiku-4-5' },
   'claude-haiku-4-5': { provider: 'anthropic', model: 'claude-haiku-4-5' },
   'claude-haiku-4-5-20251001': { provider: 'anthropic', model: 'claude-haiku-4-5-20251001' },
@@ -463,13 +463,21 @@ export const MODEL_MAPPING: Record<string, { provider: Provider; model: string }
   'o3-mini':           { provider: 'openai', model: 'o3-mini' },
   'o4-mini':           { provider: 'openai', model: 'o4-mini' },
   // Google Gemini
+  // Shut-down and deprecated ids stay as keys and resolve to Google's listed
+  // replacement: https://aistudio.google.com/docs/deprecations (2026-12-28)
+  'gemini-3.8-flash':      { provider: 'google', model: 'gemini-3.8-flash' },
+  'gemini-3.6-flash':      { provider: 'google', model: 'gemini-3.6-flash' },
+  'gemini-3.5-flash-lite': { provider: 'google', model: 'gemini-3.5-flash-lite' },
+  'gemini-3.1-flash-lite': { provider: 'google', model: 'gemini-3.1-flash-lite' },
   'gemini-3.1-pro':        { provider: 'google', model: 'gemini-3.1-pro-preview' },
-  'gemini-3-pro':          { provider: 'google', model: 'gemini-3-pro-preview' },
+  'gemini-3-pro':          { provider: 'google', model: 'gemini-3.1-pro-preview' },
+  'gemini-3-pro-preview':  { provider: 'google', model: 'gemini-3.1-pro-preview' },
   'gemini-3-flash':        { provider: 'google', model: 'gemini-3-flash-preview' },
-  'gemini-2.5-pro':        { provider: 'google', model: 'gemini-2.5-pro' },
-  'gemini-2.5-flash':      { provider: 'google', model: 'gemini-2.5-flash' },
+  'gemini-2.5-pro':        { provider: 'google', model: 'gemini-3.8-flash' },
+  'gemini-2.5-flash':      { provider: 'google', model: 'gemini-3.5-flash-lite' },
   'gemini-2.5-flash-lite': { provider: 'google', model: 'gemini-2.5-flash-lite' },
-  'gemini-2.0-flash':      { provider: 'google', model: 'gemini-2.0-flash' },
+  'gemini-2.0-flash':      { provider: 'google', model: 'gemini-3.6-flash' },
+  'gemini-2.0-flash-lite': { provider: 'google', model: 'gemini-3.1-flash-lite' },
   // xAI Grok
   'grok-4.20':         { provider: 'xai', model: 'grok-4.20-beta' },
   'grok-4':            { provider: 'xai', model: 'grok-4' },
@@ -516,9 +524,9 @@ export function buildSmartAliases(): { aliases: Record<string, { provider: Provi
       via: 'openrouter',
       aliases: {
         'rp:best': { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' },
-        'rp:fast': { provider: 'openrouter', model: 'google/gemini-2.5-flash' },
+        'rp:fast': { provider: 'openrouter', model: 'google/gemini-3.5-flash-lite' },
         'rp:cheap': { provider: 'openrouter', model: 'google/gemini-2.5-flash-lite' },
-        'rp:balanced': { provider: 'openrouter', model: 'google/gemini-2.5-flash' },
+        'rp:balanced': { provider: 'openrouter', model: 'google/gemini-3.5-flash-lite' },
       },
     };
   }
@@ -787,9 +795,9 @@ export const PROVIDER_COMPLEXITY_TIERS: Record<string, ComplexityTiers> = {
   },
   google: {
     simple:   { provider: 'google', model: 'gemini-2.5-flash-lite' },
-    moderate: { provider: 'google', model: 'gemini-2.5-flash' },
-    complex:  { provider: 'google', model: 'gemini-2.5-pro' },
-    elite:    { provider: 'google', model: 'gemini-2.5-pro' },
+    moderate: { provider: 'google', model: 'gemini-3.5-flash-lite' },
+    complex:  { provider: 'google', model: 'gemini-3.8-flash' },
+    elite:    { provider: 'google', model: 'gemini-3.8-flash' },
   },
   xai: {
     simple:   { provider: 'xai', model: 'grok-4.1-fast' },
@@ -805,7 +813,7 @@ export const PROVIDER_COMPLEXITY_TIERS: Record<string, ComplexityTiers> = {
   },
   openrouter: {
     simple:   { provider: 'openrouter', model: 'google/gemini-2.5-flash-lite' },
-    moderate: { provider: 'openrouter', model: 'google/gemini-2.5-flash' },
+    moderate: { provider: 'openrouter', model: 'google/gemini-3.5-flash-lite' },
     complex:  { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' },
     elite:    { provider: 'openrouter', model: 'anthropic/claude-fable-5.1' },
   },

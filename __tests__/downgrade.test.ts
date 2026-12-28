@@ -55,7 +55,7 @@ describe('Auto-Downgrade', () => {
     it('downgrades gemini pro to flash', () => {
       const result = checkDowngrade('gemini-2.5-pro', 80, config);
       expect(result.downgraded).toBe(true);
-      expect(result.newModel).toBe('gemini-2.0-flash');
+      expect(result.newModel).toBe('gemini-3.5-flash-lite');
     });
 
     it('does not downgrade unknown model', () => {

@@ -48,9 +48,9 @@ export const BUILT_IN_MODEL_MAPPING: Record<string, Record<string, Record<string
       'claude-opus-4-6':           'anthropic/claude-opus-4-6',
       'claude-sonnet-4-6':         'anthropic/claude-sonnet-4-6',
       'claude-haiku-4-5':          'anthropic/claude-haiku-4-5',
-      'claude-3-5-sonnet-latest':  'anthropic/claude-3-5-sonnet',
-      'claude-3-5-haiku-latest':   'anthropic/claude-3-5-haiku',
-      'claude-3-opus-latest':      'anthropic/claude-3-opus',
+      'claude-3-5-sonnet-latest':  'anthropic/claude-sonnet-5.5',
+      'claude-3-5-haiku-latest':   'anthropic/claude-haiku-4.5',
+      'claude-3-opus-latest':      'anthropic/claude-opus-4.8',
     },
     openai: {
       // Quality-comparable OpenAI analogs (used when OpenAI is the next eligible provider).
@@ -64,13 +64,13 @@ export const BUILT_IN_MODEL_MAPPING: Record<string, Record<string, Record<string
       'claude-sonnet-4-6': 'gpt-5.4',
     },
     google: {
-      'claude-opus-5-5':    'gemini-2.5-pro',
-      'claude-opus-5':      'gemini-2.5-pro',
-      'claude-sonnet-5-5':  'gemini-2.5-flash',
-      'claude-sonnet-5':    'gemini-2.5-flash',
+      'claude-opus-5-5':    'gemini-3.8-flash',
+      'claude-opus-5':      'gemini-3.8-flash',
+      'claude-sonnet-5-5':  'gemini-3.5-flash-lite',
+      'claude-sonnet-5':    'gemini-3.5-flash-lite',
       'claude-haiku-4-5':   'gemini-2.5-flash-lite',
-      'claude-opus-4-6':    'gemini-2.0-flash',      // best available Gemini analog
-      'claude-sonnet-4-6':  'gemini-2.0-flash',
+      'claude-opus-4-6':    'gemini-3.6-flash',
+      'claude-sonnet-4-6':  'gemini-3.6-flash',
     },
   },
   openai: {

@@ -90,7 +90,7 @@ function suggestForAgent(analysis: AgentAnalysis, availableProviders: string[]):
   // RULE 1: Long-context: avgTotalTokens > 50_000
   if (avgTotalTokens > 50_000) {
     suggestedModel = bestAvailable([
-      'anthropic/claude-opus-4-5', 'anthropic/claude-opus-4',
+      'anthropic/claude-opus-5-5', 'anthropic/claude-opus-4-8',
       'openai/gpt-4o',
     ], availableProviders);
     neverDowngrade = (taskDistribution['review'] ?? 0) + (taskDistribution['security'] ?? 0) >= 0.8;
@@ -101,7 +101,7 @@ function suggestForAgent(analysis: AgentAnalysis, availableProviders: string[]):
   else if ((taskDistribution['review'] ?? 0) + (taskDistribution['security'] ?? 0) >= 0.8) {
     const pct = Math.round(((taskDistribution['review'] ?? 0) + (taskDistribution['security'] ?? 0)) * 100);
     suggestedModel = bestAvailable([
-      'anthropic/claude-opus-4-5', 'anthropic/claude-opus-4',
+      'anthropic/claude-opus-5-5', 'anthropic/claude-opus-4-8',
     ], availableProviders) ?? currentModel;
     neverDowngrade = true;
     reason = `High review/security share (${pct}%): never downgrade for accuracy`;
@@ -111,10 +111,10 @@ function suggestForAgent(analysis: AgentAnalysis, availableProviders: string[]):
   else if ((taskDistribution['code'] ?? 0) >= 0.8) {
     const pct = Math.round((taskDistribution['code'] ?? 0) * 100);
     suggestedModel = bestAvailable([
-      'anthropic/claude-sonnet-4-5', 'anthropic/claude-sonnet-4', 'openai/gpt-4o',
+      'anthropic/claude-sonnet-5-5', 'openai/gpt-4o',
     ], availableProviders);
     escalateTo = bestAvailable([
-      'anthropic/claude-opus-4-5', 'anthropic/claude-opus-4',
+      'anthropic/claude-opus-5-5', 'anthropic/claude-opus-4-8',
     ], availableProviders) ?? undefined;
     escalateOn = ['complexity_high'];
     neverDowngrade = false;
@@ -125,7 +125,7 @@ function suggestForAgent(analysis: AgentAnalysis, availableProviders: string[]):
   else if ((taskDistribution['summarization'] ?? 0) >= 0.8) {
     const pct = Math.round((taskDistribution['summarization'] ?? 0) * 100);
     suggestedModel = bestAvailable([
-      'google/gemini-2.0-flash', 'google/gemini-1.5-flash',
+      'google/gemini-3.5-flash-lite',
       'anthropic/claude-haiku-4-5', 'openai/gpt-4o-mini',
     ], availableProviders);
     neverDowngrade = false;
@@ -140,7 +140,7 @@ function suggestForAgent(analysis: AgentAnalysis, availableProviders: string[]):
     const pct = Math.round(((taskDistribution['simple'] ?? 0) + (taskDistribution['utility'] ?? 0)) * 100);
     suggestedModel = bestAvailable([
       'groq/llama-3.1-8b-instant', 'groq/llama-3.3-70b',
-      'google/gemini-2.0-flash', 'anthropic/claude-haiku-4-5', 'openai/gpt-4o-mini',
+      'google/gemini-3.5-flash-lite', 'anthropic/claude-haiku-4-5', 'openai/gpt-4o-mini',
     ], availableProviders);
     neverDowngrade = false;
     reason = `Simple tasks with low token volume (avg ${Math.round(avgTotalTokens)} tokens): cheapest capable model`;
@@ -149,7 +149,7 @@ function suggestForAgent(analysis: AgentAnalysis, availableProviders: string[]):
   // DEFAULT: no dominant pattern
   else {
     suggestedModel = bestAvailable([
-      'anthropic/claude-sonnet-4-5', 'openai/gpt-4o', 'google/gemini-2.0-flash',
+      'anthropic/claude-sonnet-5-5', 'openai/gpt-4o', 'google/gemini-3.5-flash-lite',
     ], availableProviders);
     neverDowngrade = false;
     reason = 'Mixed patterns: balanced capability model';
@@ -164,7 +164,7 @@ function suggestForAgent(analysis: AgentAnalysis, availableProviders: string[]):
     const baseCost = MODEL_COST_PER_1M[suggestedModel];
     downgradeTo = bestAvailable([
       'anthropic/claude-haiku-4-5', 'openai/gpt-4o-mini',
-      'google/gemini-2.0-flash', 'groq/llama-3.1-8b-instant',
+      'google/gemini-3.5-flash-lite', 'groq/llama-3.1-8b-instant',
     ].filter(model => {
       const cost = MODEL_COST_PER_1M[model];
       return baseCost && cost && cost.input < baseCost.input && cost.output < baseCost.output;

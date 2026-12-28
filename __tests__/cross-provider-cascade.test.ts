@@ -42,7 +42,7 @@ function makeManager(overrides?: {
 // Configuration
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('CrossProviderCascadeManager — configuration', () => {
+describe('CrossProviderCascadeManager, configuration', () => {
   it('is disabled by default (no configure() call)', () => {
     const m = new CrossProviderCascadeManager();
     expect(m.enabled).toBe(false);
@@ -75,7 +75,7 @@ describe('CrossProviderCascadeManager — configuration', () => {
 // Trigger status detection
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('CrossProviderCascadeManager — shouldCascade()', () => {
+describe('CrossProviderCascadeManager, shouldCascade()', () => {
   it('triggers on 429 by default', () => {
     const m = makeManager();
     expect(m.shouldCascade(429)).toBe(true);
@@ -123,7 +123,7 @@ describe('CrossProviderCascadeManager — shouldCascade()', () => {
 // Fallback provider ordering
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('CrossProviderCascadeManager — getFallbackProviders()', () => {
+describe('CrossProviderCascadeManager, getFallbackProviders()', () => {
   it('returns providers after the primary in order', () => {
     const m = makeManager({ providers: ['anthropic', 'openrouter', 'google'] });
     expect(m.getFallbackProviders('anthropic')).toEqual(['openrouter', 'google']);
@@ -149,7 +149,7 @@ describe('CrossProviderCascadeManager — getFallbackProviders()', () => {
 // Model mapping
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('CrossProviderCascadeManager — mapModel()', () => {
+describe('CrossProviderCascadeManager, mapModel()', () => {
   it('maps claude-sonnet-4-6 from anthropic to openrouter', () => {
     const m = makeManager();
     expect(m.mapModel('claude-sonnet-4-6', 'anthropic', 'openrouter'))
@@ -176,7 +176,7 @@ describe('CrossProviderCascadeManager — mapModel()', () => {
   it('maps claude-sonnet-4-6 from anthropic to google (approximate)', () => {
     const m = makeManager();
     expect(m.mapModel('claude-sonnet-4-6', 'anthropic', 'google'))
-      .toBe('gemini-2.0-flash');
+      .toBe('gemini-3.6-flash');
   });
 
   it('returns identity when fromProvider === toProvider', () => {
@@ -221,10 +221,10 @@ describe('CrossProviderCascadeManager — mapModel()', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// execute() — cascade logic
+// execute(), cascade logic
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('CrossProviderCascadeManager — execute()', () => {
+describe('CrossProviderCascadeManager, execute()', () => {
   let m: CrossProviderCascadeManager;
   const log = vi.fn();
 
@@ -310,7 +310,7 @@ describe('CrossProviderCascadeManager — execute()', () => {
   });
 
   it('stops cascade on non-retryable error from fallback provider', async () => {
-    // openrouter returns 403 — should NOT continue to google
+    // openrouter returns 403, should NOT continue to google
     const makeRequest = vi.fn()
       .mockResolvedValueOnce({ status: 403, data: { error: 'forbidden' } });
 

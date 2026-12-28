@@ -144,7 +144,7 @@ Use semantic model names instead of provider-specific IDs:
 |-------|------------|-----|
 | `rp:best` | `anthropic/claude-sonnet-4-5` | OpenRouter |
 | `rp:fast` | `anthropic/claude-3-5-haiku` | OpenRouter |
-| `rp:cheap` | `google/gemini-2.0-flash-001` | OpenRouter |
+| `rp:cheap` | `google/gemini-3.5-flash-lite` | OpenRouter |
 | `rp:balanced` | `anthropic/claude-3-5-haiku` | OpenRouter |
 | `relayplane:auto` | Same as `rp:balanced` | - |
 | `rp:auto` | Same as `rp:balanced` | - |
@@ -323,7 +323,7 @@ When budget hits a configurable threshold (default 80%), the proxy automatically
     "mapping": {
       "claude-opus-4-6": "claude-sonnet-4-6",
       "gpt-4o": "gpt-4o-mini",
-      "gemini-2.5-pro": "gemini-2.0-flash"
+      "gemini-2.5-pro": "gemini-3.5-flash-lite"
     }
   }
 }

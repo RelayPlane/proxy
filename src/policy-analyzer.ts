@@ -44,6 +44,10 @@ export const MODEL_COST_PER_1M: Record<string, { input: number; output: number }
   // Legacy rows below are unverified pre-2026 values.
   'openai/gpt-4o':                   { input: 2.50,  output: 10.00 },
   'openai/gpt-4o-mini':              { input: 0.15,  output: 0.60  },
+  // 3.x Flash list price from 2027-01-01: https://aistudio.google.com/docs/pricing
+  'google/gemini-3.8-flash':         { input: 1.50,  output: 7.50  },
+  'google/gemini-3.5-flash-lite':    { input: 0.30,  output: 2.50  },
+  // Shut down; kept to cost past usage.
   'google/gemini-2.0-flash':         { input: 0.10,  output: 0.40  },
   'google/gemini-1.5-flash':         { input: 0.075, output: 0.30  },
   'groq/llama-3.3-70b':              { input: 0.59,  output: 0.79  },

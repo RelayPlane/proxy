@@ -8,7 +8,7 @@
  * mock upstream delays the first-fired call the longest), so any "last row
  * wins" bookkeeping cross-attributes the money.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import {
   makeHome,
   spawnProxy,
@@ -75,7 +75,13 @@ describe('native /v1/messages fan-out: three runs, three ledgers', () => {
   }, 30_000);
 
   it('each run row carries exactly its own tokens and cost', async () => {
-    const dump = readRunsDb(home);
+    // The proxy books a run after it has answered, so a slow runner can get here
+    // before the last row is written. Wait for the three counts, then assert.
+    const dump = await vi.waitFor(() => {
+      const d = readRunsDb(home);
+      for (const f of FANOUT) expect(d.runs.find((r) => r.run_id === f.run)?.request_count).toBe(1);
+      return d;
+    }, { timeout: 5_000, interval: 50 });
 
     for (const f of FANOUT) {
       const call = upstream.calls.find((c) => allUserText(c.body).includes(f.run));
